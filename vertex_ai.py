@@ -131,12 +131,23 @@ def _text(resp) -> str:
     return "".join(p.text for p in parts if getattr(p, "text", None) and not getattr(p, "thought", False))
 
 
+def _network_error(e) -> bool:
+    """A dropped or failed connection (no HTTP status): worth retrying."""
+    try:
+        import httpx
+        if isinstance(e, httpx.TransportError):
+            return True
+    except ImportError:
+        pass
+    return isinstance(e, (ConnectionError, TimeoutError))
+
+
 def _generate(client, model, contents, gen_cfg):
     for attempt in range(RETRIES + 1):
         try:
             return client.models.generate_content(model=model, contents=contents, config=gen_cfg)
         except Exception as e:  # noqa: BLE001 - SDK raises several error types
-            if _status(e) not in RETRY_STATUS or attempt == RETRIES:
+            if (_status(e) not in RETRY_STATUS and not _network_error(e)) or attempt == RETRIES:
                 raise
             time.sleep(min(60, 2 ** attempt * 5))
 
