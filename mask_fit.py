@@ -101,7 +101,7 @@ def fit(target_dir: Path, cand_dir: Path, views=None, res=FIT_RES, bounds=SCALE_
         before = iou_of(np.zeros(6))
         # 0) coarse search over one overall scale (a program built several times too big or
         #    too small covers the whole image or nothing, where the local search is blind)
-        grid = np.log(np.geomspace(max(bounds[0], 0.03), min(bounds[1], 2.0), 25))
+        grid = np.log(np.geomspace(max(bounds[0], 0.02), min(bounds[1], 2.0), 30))
         coarse = {g: iou_of(np.r_[g, g, g, 0, 0, 0]) for g in np.r_[grid, 0.0]}
         g0 = max(coarse, key=coarse.get)
         q0 = np.r_[g0, 0, 0, 0]
