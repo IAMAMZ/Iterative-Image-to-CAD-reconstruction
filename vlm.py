@@ -231,8 +231,20 @@ def views_text(views=None, desc=None):
 VIEWS_TEXT = views_text()
 
 
-def bbox_text(lo, hi, one_view=False):
+def bbox_text(lo, hi, one_view=False, source=None):
     size = [h - l for l, h in zip(lo, hi)]
+    if source == "hull":       # refine.py --bbox-from masks: no depth involved
+        return (f"From the photo silhouettes (the space that projects inside every camera's "
+                f"outline), the part fits inside a box of about {size[0]:.1f} x {size[1]:.1f} x "
+                f"{size[2]:.1f} units (X x Y x Z). This is an UPPER bound: with few cameras the "
+                "real part is usually smaller, mostly along the directions the cameras look. "
+                "Its exact position does not matter; only shape and size are compared.")
+    if source == "mask_fit":   # refine.py --mask-fit: the depth-measured box was replaced
+        return (f"Fitting the first program to the photo silhouettes (all cameras) gives a "
+                f"bounding box of about {size[0]:.1f} x {size[1]:.1f} x {size[2]:.1f} units "
+                "(X x Y x Z); it is only as good as that program's shape, so trust the images "
+                "where they disagree. Its exact position does not matter; only shape and size "
+                "are compared.")
     if one_view:      # one depth map sees only the near surfaces: a lower bound
         return (f"Measured from this camera's depth map, the visible surfaces of the part span "
                 f"about {size[0]:.1f} x {size[1]:.1f} x {size[2]:.1f} units (X x Y x Z). Parts "
@@ -243,8 +255,8 @@ def bbox_text(lo, hi, one_view=False):
             f"Its exact position does not matter; only shape and size are compared.")
 
 
-def initial_prompt(lo, hi, view_desc=None):
-    return (f"Here is the target part.\n{views_text(desc=view_desc)}\n\n{bbox_text(lo, hi)}\n\n"
+def initial_prompt(lo, hi, view_desc=None, bbox_source=None):
+    return (f"Here is the target part.\n{views_text(desc=view_desc)}\n\n{bbox_text(lo, hi, source=bbox_source)}\n\n"
             "Look at the main body first (plate, block, L-shape, cylinder, steps), then "
             "holes, slots, cut-outs and fillets. Write a CadQuery program that rebuilds it. "
             "Start your reply with `CHANGE: structural - first version`.")
@@ -281,10 +293,22 @@ RESIDUAL_TEXT = {
               "target's (closer to that camera: extra material in front, e.g. a wall too "
               "thick). Darker = larger error; full colour at about 5% of the part's size.",
 }
+# --depth-align shift: the target's depth is only known up to a distance per view
+RESIDUAL_TEXT["signed_shift"] = RESIDUAL_TEXT["signed"] + (
+    " The depth is compared RELATIVELY: in each view our whole surface is first moved "
+    "towards or away from the camera to best match the target's, so a uniform colour means "
+    "nothing; read the differences between regions (one face orange while the rest is white "
+    "= that face is set back relative to the rest).")
+# --depth-align scale_shift: known up to a distance AND a depth scale per view
+RESIDUAL_TEXT["signed_scale_shift"] = RESIDUAL_TEXT["signed"] + (
+    " The depth is compared RELATIVELY: in each view the target's depth is first moved and "
+    "stretched along the view direction to best match ours, so only the SHAPE of the surface "
+    "counts: a uniform colour means nothing; read the differences between regions (one face "
+    "orange while the rest is white = that face is set back relative to the rest).")
 
 
 def refine_prompt(program, lo, hi, cand_size=None, *, n_images=2, residual_table=None,
-                  detail=False, kernel=None, qa_feedback=None, gsolver=None,
+                  detail=False, kernel=None, qa_feedback=None, gsolver=None, bbox_source=None,
                   residual_images=("overlay", "depth"), views=None, detail_kind="residual",
                   feedback=None, branch=None, view_desc=None):
     """The edit request. Which evidence goes in is decided by the arm (see refine.ARMS) and
@@ -297,7 +321,8 @@ def refine_prompt(program, lo, hi, cand_size=None, *, n_images=2, residual_table
     if n_images:
         lines += ["Image 1 is the TARGET part. Image 2 is our CURRENT reconstruction, rendered "
                   f"by the same {cams}.", views_text(views, view_desc)]
-    lines += ["", bbox_text(lo, hi, one_view=views is not None and len(views) == 1)]
+    lines += ["", bbox_text(lo, hi, one_view=views is not None and len(views) == 1,
+                            source=bbox_source)]
     if cand_size is not None:
         lines.append("The current reconstruction's bounding box is "
                      f"{cand_size[0]:.1f} x {cand_size[1]:.1f} x {cand_size[2]:.1f} units.")
