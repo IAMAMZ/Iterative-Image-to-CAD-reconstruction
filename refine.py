@@ -495,9 +495,9 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
         fitted, center, fit0 = mask_fit_step(target_dir, cur, run_dir / "init_fit", center, w,
                                              views, gsig, "after round 0 (the first program)",
                                              agent.sandboxed,
-                                             # the hull box can be ~3x too thick, and the
-                                             # agent may not keep to it: let it shrink a lot
-                                             (0.05, 1.6) if opts.bbox_from == "masks"
+                                             # the hull box can be 30x too thick (plates seen
+                                             # from above), and the agent may not keep to it
+                                             (0.02, 1.6) if opts.bbox_from == "masks"
                                              else mask_fit.SCALE_BOUNDS)
         if fitted is not None:
             cur = fitted
