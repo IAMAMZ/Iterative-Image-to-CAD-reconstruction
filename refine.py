@@ -77,6 +77,10 @@ ROOT = Path(__file__).parent
 RUNS = ROOT / "runs"          # default home of run folders (git-ignored)
 GRID_VIEWS = layout.grid_views()   # the 4 rig cameras, 2x2 grid order
 BUILD_TIMEOUT = 180  # seconds; model-written code can be pathological
+RENDER_EXIT = 3      # generate_solid.RENDER_EXIT: the renderer failed, not the program
+# renderer retries: 30 s, 1, 2, 4 min, then every 5 min for up to 12 h. A closed laptop lid
+# (no screen on macOS) then pauses the run until the lid opens instead of skipping parts.
+RENDER_WAITS = (30, 60, 120, 240) + (300,) * 143
 BENEFIT = 0.005      # 3D IoU change that counts as a real improvement / harm (offline label)
 TEMPERATURE = 1.0    # Gemini 3's recommended setting
 ALL_YES_GEO = 0.98   # arms with geometric evidence only stop on "all questions Yes" when the
@@ -181,10 +185,19 @@ def build(src: str, cand_dir: Path, target_dir: Path, center, sandboxed=False):
         ro = [layout.info(target_dir)] + [p for p in [layout.internal(target_dir, "rig.json")]
                                           if p.exists()]       # photo targets: own cameras
         cmd = sandbox.wrap(cmd, writable=[cand_dir], readonly=ro)
-    try:
-        p = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=BUILD_TIMEOUT)
-    except subprocess.TimeoutExpired:
-        return f"the program took longer than {BUILD_TIMEOUT}s to build; simplify it"
+    for wait in (*RENDER_WAITS, None):
+        try:
+            p = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True,
+                               timeout=BUILD_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            return f"the program took longer than {BUILD_TIMEOUT}s to build; simplify it"
+        if p.returncode != RENDER_EXIT or wait is None:
+            break
+        # not the program's fault (e.g. macOS display asleep): wait, don't spend a repair on it
+        last = (p.stderr.strip().splitlines() or ["no message"])[-1][:100]
+        print(f"  renderer failed ({last}); retrying in {wait}s (display off or lid closed?)",
+              flush=True)
+        time.sleep(wait)
     if p.returncode != 0:
         err = "\n".join(l for l in p.stderr.splitlines() if not l.startswith("FAILED, see"))
         return err.strip()[-1500:] or f"build failed (exit {p.returncode})"

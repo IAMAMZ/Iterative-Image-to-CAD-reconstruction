@@ -100,7 +100,7 @@ def rerun_command(cfg: dict, parts, name: str) -> str:
     known = cfg.get("targets", {})
     folder = str(Path(next(iter(known.values()))).parent) if known else "data/generated/targets"
     targets = [known.get(p, f"{folder}/{p}") for p in parts]  # same folder as the run's others
-    cmd = ["caffeinate", "-i", "uv", "run", "python", "refine.py", *targets,
+    cmd = ["caffeinate", "-dims", "uv", "run", "python", "refine.py", *targets,
            "--arm", cfg.get("arm", "main")]
     if cfg.get("init"):
         cmd += ["--init", cfg["init"]]
