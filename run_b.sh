@@ -20,7 +20,9 @@
 # Progress:  uv run python check_runs.py          (or --watch 600)
 # Logs:      logs/run_b_lane<N>.log
 # Stop all:  pkill -f "refine.py.*--name abl_"
-# Keep the charger in: caffeinate keeps the Mac awake only while it has power.
+# Keep the charger in and the lid open: caffeinate -dims keeps the Mac awake only while it has
+# power. -d matters: on macOS the renderer needs the display, so a sleeping display makes every
+# build fail. refine.py waits and retries those (up to 12 h), so a closed lid pauses the run.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -68,7 +70,7 @@ for ((lane = 0; lane < LANES; lane++)); do
   done
   [ -z "$cmds" ] && continue
   if [ -n "${DRY:-}" ]; then echo "lane $((lane + 1)): $cmds" | sed 's|data/generated/targets/fusion360/[^ ]* ||g'; continue; fi
-  nohup caffeinate -i bash -c "$cmds" > "logs/run_b_lane$((lane + 1)).log" 2>&1 &
+  nohup caffeinate -dims bash -c "$cmds" > "logs/run_b_lane$((lane + 1)).log" 2>&1 &
   echo "lane $((lane + 1)) (pid $!): $(for ((i = lane; i < ${#CONFIGS[@]}; i += LANES)); do
     printf '%s ' "${CONFIGS[$i]%%|*}"; done)"
 done
