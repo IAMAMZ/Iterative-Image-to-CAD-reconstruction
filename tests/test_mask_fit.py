@@ -71,3 +71,17 @@ def test_fit_keeps_the_thickness(boxes):
     assert f["scale"][2] == pytest.approx(1.0, abs=0.03)
     assert f["move"][2] == pytest.approx(0.0, abs=0.3)
     assert f["iou_after"] > 0.985
+
+
+def test_depth_only_render_gives_the_same_masks():
+    """mask_fit renders depth only (no lights, no colour read-back): same masks and depth."""
+    import trimesh
+    from cq_render import CQRenderer
+    from rig import load_rig, render_rig
+    rig = load_rig()
+    m = trimesh.creation.cylinder(0.4, 0.6, sections=48)
+    with CQRenderer(128, 128) as r:
+        a, b = render_rig(r, m, rig), render_rig(r, m, rig, depth_only=True)
+    for n in a:
+        assert b[n][0] is None
+        assert np.array_equal(a[n][1], b[n][1]) and np.array_equal(a[n][2], b[n][2])

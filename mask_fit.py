@@ -106,7 +106,7 @@ def fit(target_dir: Path, cand_dir: Path, views=None, res=FIT_RES, bounds=SCALE_
         def iou_of(s, centre):
             v = (V0 - c) * s + centre
             m = trimesh.Trimesh((v - ncen) * nsc, mesh.faces, process=False)
-            out = render_rig(r, m, sr)
+            out = render_rig(r, m, sr, depth_only=True)   # masks only: ~3x faster, same masks
             ious = []
             for n in names:
                 a = tm[n]

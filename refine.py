@@ -243,6 +243,7 @@ class Agent:
         self.model, self.think, self.repairs, self.backend = model, think, repairs, backend
         self.view_desc = view_desc            # photo targets: their own cameras (info.json)
         self.views_text = vlm.views_text(desc=view_desc)
+        self.kind = "photos" if view_desc else "renders"   # judge / answer prompt wording
         self.sandboxed = sandboxed
         self.llm_seconds = 0.0
         self.calls = 0
@@ -307,7 +308,7 @@ class Agent:
         -> (keep_new, details)"""
         new_is_b = rng.random() < 0.5
         a, b = (cur_img, new_img) if new_is_b else (new_img, cur_img)
-        prompt = vlm.VLM_JUDGE.format(views=self.views_text)
+        prompt = vlm.VLM_JUDGE.format(views=self.views_text, seen=vlm.JUDGE_SEEN[self.kind])
         text, _ = self.ask([{"role": "user", "content": prompt, "images": [target_img, a, b]}])
         pick = vlm.parse_judgement(text)
         keep_new = pick == ("B" if new_is_b else "A")
@@ -323,8 +324,9 @@ class Agent:
     def answer(self, questions, img):
         qtxt = "\n".join(f"{i}. {q}" for i, q in enumerate(questions, 1))
         text, _ = self.ask([{"role": "user", "images": [img],
-                             "content": vlm.ANSWER_PROMPT.format(views=self.views_text,
-                                                                 questions=qtxt)}])
+                             "content": vlm.ANSWER_PROMPT.format(
+                                 views=self.views_text, questions=qtxt,
+                                 remember=vlm.ANSWER_REMEMBER[self.kind])}])
         return vlm.parse_answers(text, len(questions)), text
 
     def feedback(self, questions, answers):
@@ -665,7 +667,9 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
             if need_judge:
                 _, judge_d = agent.judge(target_img, cur_img, render_grid(new["dir"], views=views),
                                          rng)
-            if mode == "judge":
+            if not gate:                          # ablation: every built edit is kept; the
+                keep = True                       # checker informs (arms that see it), never blocks
+            elif mode == "judge":
                 keep = judge_d["keep"]
             elif mode == "geo":
                 keep = geo_keep
@@ -674,8 +678,6 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
             elif mode == "oracle":
                 keep = a is not None and b is not None and b > a
             else:  # always
-                keep = True
-            if not gate:                          # ablation: the checker informs, never blocks
                 keep = True
             decision = {"rule": mode if gate else "gate_off", "geo": geo_d, "judge": judge_d}
             # why the edit ended the way it did, as far as this arm may know it
@@ -704,11 +706,11 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
                          "anchor_round": base_round if br.k else None,
                          "rolled": br.rolled if outcome == "rolled_back" else None,
                          "reverted": reverted,
-                         "geo_keep": geo_keep, "judge": _judge_reason(judge_d)
-                         if reason == "judge" else None,
-                         **{k: geo_d[k] for k in ("gain", "worst_view", "worst_view_drop",
-                                                  "min_gain", "max_view_drop")}}
-                if fb_geo:
+                         "judge": _judge_reason(judge_d) if reason == "judge" else None}
+                if fb_geo:              # only arms that see the geometric evidence hear its verdict
+                    entry.update(geo_keep=geo_keep,
+                                 **{k: geo_d[k] for k in ("gain", "worst_view", "worst_view_drop",
+                                                          "min_gain", "max_view_drop")})
                     entry["delta"] = edit_delta(base["report"], new["report"], w, gsig)
                 if fb == "image" and fb_geo and sig != "depth" and not keep:
                     write_effect_images(target_dir, base["dir"], new["dir"], rd / layout.DIFF,

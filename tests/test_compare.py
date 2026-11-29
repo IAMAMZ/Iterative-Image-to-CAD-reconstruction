@@ -130,16 +130,28 @@ def test_depth_scale_shift_alignment():
     depth) is matched exactly; a face set back on the candidate still shows."""
     mt, dt = square(0, 6, 0, 6)
     dt[:] = 0
-    dt[0:6, 0:6] = 20.0 + 8.0 * np.linspace(0, 1, 6)[None, :]  # stretched x8, far away
+    dt[0:6, 0:6] = 20.0 + 2.0 * np.linspace(0, 1, 6)[None, :]  # stretched x2, far away
     mc, dc = square(0, 6, 0, 6)
     dc[0:6, 0:6] = 3.0 + 1.0 * np.linspace(0, 1, 6)[None, :]
     g, sh = depth_alignment(mt, dt, mc, dc, "scale_shift")
-    assert g == pytest.approx(1 / 8, rel=1e-6) and sh == pytest.approx(3.0 - 20.0 / 8, rel=1e-6)
+    assert g == pytest.approx(1 / 2, rel=1e-6) and sh == pytest.approx(3.0 - 20.0 / 2, rel=1e-6)
     assert view_metrics(mt, dt, mc, dc, shift=sh, gain=g)["depth_err"] == pytest.approx(0, abs=1e-6)
     assert depth_alignment(mt, dt, mc, dc, "shift")[0] == 1.0     # shift keeps the scale
     dc[0:2, :] += 0.05                                          # one face set back: still seen
     g, sh = depth_alignment(mt, dt, mc, dc, "scale_shift")
     assert view_metrics(mt, dt, mc, dc, shift=sh, gain=g)["depth_err"] > 0.01
+
+
+def test_depth_scale_shift_flat_candidate_is_not_explained_away():
+    """A flat candidate must not fit any target relief with gain -> 0 (zero depth error): an
+    implausible gain falls back to the shift alone, so the missing relief still shows."""
+    mt, dt = square(0, 6, 0, 6)
+    dt[0:6, 0:6] = 20.0 + 2.0 * np.linspace(0, 1, 6)[None, :]
+    mc, dc = square(0, 6, 0, 6)
+    dc[0:6, 0:6] = 5.0 + 1e-3 * np.linspace(0, 1, 6)[None, :]   # almost no relief
+    g, sh = depth_alignment(mt, dt, mc, dc, "scale_shift")
+    assert g == 1.0 and (g, sh) == depth_alignment(mt, dt, mc, dc, "shift")
+    assert view_metrics(mt, dt, mc, dc, shift=sh, gain=g)["depth_err"] > 0.05   # ~0 if g -> 0
 
 
 # ------------------------------------------------------------ real parts end to end

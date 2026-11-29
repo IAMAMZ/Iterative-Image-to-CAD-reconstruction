@@ -72,14 +72,22 @@ def axis_rot(axis, deg):
     return R
 
 
-def symmetry_group(G, tol=0.015):
+def symmetry_group(G, tol=0.015, p99_tol=0.04):
     """Rotations (about the bbox centre, unit-sphere frame) that map the GT surface onto itself: the 24 axis-aligned
-    ones plus turns about each axis in 10 deg steps (revolved parts). tol in units of the sphere radius."""
+    ones plus turns about each axis in 10 deg steps (revolved parts). Both directions' mean distance must be below
+    tol and their 99th percentile below p99_tol (units of the sphere radius): a mean alone forgives a small hole or
+    boss that the turn moves (00026341, 00052829 were forgiven 177-179 deg flips that way)."""
     P = G[np.random.default_rng(1).choice(len(G), 3000, replace=False)]
     tree = cKDTree(G)
     cands = list(R24_LIST)
     cands += [axis_rot(ax, d) for ax in range(3) for d in range(10, 360, 10)]
-    return [R for R in cands if tree.query(P @ R.T)[0].mean() < tol]
+    out = []
+    with np.errstate(all="ignore"):            # macOS BLAS flags spurious matmul warnings
+        for R in cands:
+            d1, d2 = tree.query(P @ R.T)[0], tree.query(P @ R)[0]
+            if 0.5 * (d1.mean() + d2.mean()) < tol and max(np.percentile(d1, 99), np.percentile(d2, 99)) < p99_tol:
+                out.append(R)
+    return out
 
 
 def icp_similarity(P, G, R0, s0, t0, iters=30):

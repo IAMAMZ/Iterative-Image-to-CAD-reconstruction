@@ -125,15 +125,50 @@ def view_desc(cam) -> str:
             f"image right ~ {_axes(P[:3, 0])}, image up ~ {_axes(P[:3, 1])}")
 
 
+def up_rotation(up) -> np.ndarray:
+    """The axis-aligned proper rotation that turns the CAD axis nearest `up` (the table normal
+    of a GT-fit split) into +Z, so that in every target frame the table is under the part, as
+    the prompts say ("Z is up"; the VGGT frame is built that way)."""
+    up = np.asarray(up, float)
+    a = int(np.argmax(np.abs(up)))
+    sgn = 1 if up[a] > 0 else -1
+    R = {(2, 1): [[1, 0, 0], [0, 1, 0], [0, 0, 1]], (2, -1): [[1, 0, 0], [0, -1, 0], [0, 0, -1]],
+         (1, 1): [[1, 0, 0], [0, 0, -1], [0, 1, 0]], (1, -1): [[1, 0, 0], [0, 0, 1], [0, -1, 0]],
+         (0, 1): [[0, 0, -1], [0, 1, 0], [1, 0, 0]], (0, -1): [[0, 0, 1], [0, 1, 0], [-1, 0, 0]]}
+    R = np.asarray(R[(a, sgn)], float)
+    assert np.allclose(R @ (sgn * np.eye(3)[a]), [0, 0, 1]) and np.isclose(np.linalg.det(R), 1)
+    return R
+
+
+def photo_keys(split: Path, part: str) -> list[str]:
+    """The photos of a part a split can use: posed, with depth and a mask."""
+    pose = json.loads((split / "poses" / f"{part}.json").read_text())
+    img_dir = split / "images" / part
+    with np.load(img_dir / "depth.npz") as dz:
+        have = set(dz.files)
+    return sorted((k for k in pose["views"] if k in have and (img_dir / "mask" / f"{k}.png").exists()),
+                  key=int)
+
+
 # ------------------------------------------------------------------ build
 def build_target(part: str, split: Path, out_root: Path, size=512, pad=0.3,
                  gt_poses: Path | None = None) -> dict:
     pose = json.loads((split / "poses" / f"{part}.json").read_text())
     img_dir = split / "images" / part
     depth_src = np.load(img_dir / "depth.npz")
-    keys = sorted((k for k in pose["views"] if k in depth_src.files
-                   and (img_dir / "mask" / f"{k}.png").exists()), key=int)
+    keys = photo_keys(split, part)
     gt_frame = "centre" in pose and "scale" in pose     # else an image-only (VGGT) frame
+    # GT-fit (oracle) split: the same photos as its image-only split (the oracle changes the
+    # cameras and depth, not which photos there are), in a frame turned so the table is under -Z
+    img_split = split.parent / split.name.removesuffix("_gt")
+    views_from = None
+    if gt_frame and img_split != split and (img_split / "poses" / f"{part}.json").exists():
+        keys = [k for k in keys if k in photo_keys(img_split, part)]
+        views_from = str(img_split.relative_to(ROOT)) if img_split.is_relative_to(ROOT) \
+            else str(img_split)
+    Rf = up_rotation(pose["table_up"]) if gt_frame and "table_up" in pose else np.eye(3)
+    T_up = np.eye(4)
+    T_up[:3, :3] = Rf
 
     out = out_root / part
     rd, idir = out / layout.RENDERS, out / layout.INTERNAL
@@ -156,7 +191,7 @@ def build_target(part: str, split: Path, out_root: Path, size=512, pad=0.3,
         dep = np.asarray(crop(dep, x0, y0, side, size, Image.NEAREST, 0.0), np.float32)
         depths[name] = dep
         Image.fromarray(depth_preview(dep)).save(rd / f"{name}_depth.png")
-        c2w = np.asarray(v["c2w"], np.float64)
+        c2w = T_up @ np.asarray(v["c2w"], np.float64)       # identity for VGGT frames
         dists.append(float(np.linalg.norm(c2w[:3, 3])))
         cams.append({"name": name, "photo": k, "pose_c2w": c2w.tolist(),
                      "K": crop_K(v["K"], x0, y0, side, size)})
@@ -176,8 +211,9 @@ def build_target(part: str, split: Path, out_root: Path, size=512, pad=0.3,
     align = None
     if gt_frame:
         mesh.apply_scale(MM_PER_M)
+        mesh.vertices = np.asarray(mesh.vertices) @ Rf.T      # x_target = Rf x_cad
         units = "mm"
-        norm = {"center": (np.asarray(pose["centre"]) * MM_PER_M).tolist(),
+        norm = {"center": (Rf @ (np.asarray(pose["centre"]) * MM_PER_M)).tolist(),
                 "scale": float(pose["scale"]) / MM_PER_M}
     else:
         units = f"VGGT object units (bounding sphere radius {VGGT_RADIUS:g}; not mm)"
@@ -201,6 +237,8 @@ def build_target(part: str, split: Path, out_root: Path, size=512, pad=0.3,
             "crop": crops, "crop_size": size, "crop_pad": pad,
             "uses_ground_truth": "GT CAD" in pose.get("source", ""),
             "gt_alignment": align}
+    if gt_frame:
+        info.update(frame_rotation=Rf.tolist(), views_from=views_from)
     if mesh is not None:
         info.update(bbox_min=mesh.bounds[0].tolist(), bbox_max=mesh.bounds[1].tolist(),
                     gt_watertight=bool(mesh.is_watertight))
