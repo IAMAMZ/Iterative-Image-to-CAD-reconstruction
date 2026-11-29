@@ -6,7 +6,8 @@ import pytest
 from PIL import Image
 
 from compare import (BOTH, DEPTH_CAP, EXTRA, MISSING, SIGNED_BG, SIGNED_EXTRA, SIGNED_MISSING,
-                     SIGNED_UNKNOWN, compare, overlay_image, signed_depth_image, view_metrics)
+                     SIGNED_UNKNOWN, compare, depth_alignment, depth_shift, overlay_image, signed_depth_image,
+                     view_metrics)
 from generate_solid import generate
 from rig import load_rig
 
@@ -105,6 +106,40 @@ def test_signed_depth_colours():
     assert r > g > b                                    # orange
     r, g, b = (int(c) for c in img[1, 2])
     assert b > g and r > g                              # purple
+
+
+def test_depth_shift_alignment():
+    """--depth-align shift: a candidate whose surface is right up to a constant offset scores
+    like a perfect one; a real step in the surface still shows."""
+    mt, dt = square(0, 6, 0, 6, depth=3.0)
+    mc, dc = square(0, 6, 0, 6, depth=3.0 + 2 * DEPTH_CAP)     # whole surface 0.2 too far
+    assert depth_shift(mt, dt, mc, dc, "none") == 0.0
+    assert view_metrics(mt, dt, mc, dc)["depth_err"] == pytest.approx(DEPTH_CAP)   # all capped
+    sh = depth_shift(mt, dt, mc, dc, "shift")
+    assert sh == pytest.approx(2 * DEPTH_CAP)
+    m = view_metrics(mt, dt, mc, dc, shift=sh)
+    assert m["depth_err"] == pytest.approx(0.0, abs=1e-6) and m["depth_shift"] == sh
+    assert tuple(signed_depth_image(mt, dt, mc, dc, shift=sh)[2, 2]) == (255, 255, 255)
+    dc[0:2, :] += 0.05                                          # one face set back: still seen
+    m = view_metrics(mt, dt, mc, dc, shift=depth_shift(mt, dt, mc, dc, "shift"))
+    assert m["depth_err"] == pytest.approx(0.05 * 12 / 36, abs=1e-6)
+
+
+def test_depth_scale_shift_alignment():
+    """--depth-align scale_shift: a target whose relief is stretched and offset (predicted
+    depth) is matched exactly; a face set back on the candidate still shows."""
+    mt, dt = square(0, 6, 0, 6)
+    dt[:] = 0
+    dt[0:6, 0:6] = 20.0 + 8.0 * np.linspace(0, 1, 6)[None, :]  # stretched x8, far away
+    mc, dc = square(0, 6, 0, 6)
+    dc[0:6, 0:6] = 3.0 + 1.0 * np.linspace(0, 1, 6)[None, :]
+    g, sh = depth_alignment(mt, dt, mc, dc, "scale_shift")
+    assert g == pytest.approx(1 / 8, rel=1e-6) and sh == pytest.approx(3.0 - 20.0 / 8, rel=1e-6)
+    assert view_metrics(mt, dt, mc, dc, shift=sh, gain=g)["depth_err"] == pytest.approx(0, abs=1e-6)
+    assert depth_alignment(mt, dt, mc, dc, "shift")[0] == 1.0     # shift keeps the scale
+    dc[0:2, :] += 0.05                                          # one face set back: still seen
+    g, sh = depth_alignment(mt, dt, mc, dc, "scale_shift")
+    assert view_metrics(mt, dt, mc, dc, shift=sh, gain=g)["depth_err"] > 0.01
 
 
 # ------------------------------------------------------------ real parts end to end
