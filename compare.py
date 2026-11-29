@@ -43,6 +43,13 @@ MISSING = (215, 38, 38)     # red: target has material here, candidate doesn't
 EXTRA = (38, 98, 215)       # blue: candidate has material here, target doesn't
 
 DEPTH_CAP = 0.1   # normalised units (unit bounding sphere): ~5% of the part's size
+# "shift": compare RELATIVE depth: per view, the median of (candidate - target) over the pixels
+# both have depth is removed first, for target depth whose absolute distance is unreliable (a
+# predicted depth map, e.g. MapAnything). "scale_shift": also a per-view depth scale (the target
+# is fitted to the candidate as gain * target + shift, robust least squares), for predicted depth
+# whose relief is stretched too (scale-and-shift invariant, as in monocular depth evaluation).
+# refine.py --depth-align sets it.
+DEPTH_ALIGN = "none"
 
 # pale yellow -> orange -> red -> dark purple   (low error -> high error)
 _STOPS = np.array([[255, 247, 188], [254, 196, 79], [236, 112, 20], [189, 0, 38], [84, 0, 60]],
@@ -58,8 +65,41 @@ def colormap(t):
 
 
 # ------------------------------------------------------------------ metrics
-def view_metrics(mask_t, depth_t, mask_c, depth_c, mm_per_unit=1.0):
-    """All the numbers for one view. Masks are bool, depths float (0 = background)."""
+def depth_alignment(mask_t, depth_t, mask_c, depth_c, align=None):
+    """-> (gain, shift): the target's depth is compared as gain * target + shift.
+    none: (1, 0); shift: (1, median of candidate - target); scale_shift: robust least-squares
+    fit of the candidate's depth by gain * target + shift, over the pixels both have depth."""
+    align = align or DEPTH_ALIGN
+    if align == "none":
+        return 1.0, 0.0
+    known = mask_t & mask_c & (depth_t > 0) & (depth_c > 0)
+    if known.sum() < 10:
+        return 1.0, 0.0
+    t, c = depth_t[known].astype(np.float64), depth_c[known].astype(np.float64)
+    if align == "shift":
+        return 1.0, float(np.median(c - t))
+    A = np.stack([t, np.ones_like(t)], 1)
+    g, s = np.linalg.lstsq(A, c, rcond=None)[0]
+    for _ in range(3):                                 # drop the worst residuals, refit
+        r = np.abs(c - g * t - s)
+        keep = r <= max(3 * np.median(r), 1e-6)
+        if keep.sum() < 10:
+            break
+        g, s = np.linalg.lstsq(A[keep], c[keep], rcond=None)[0]
+    if not np.isfinite(g) or g <= 0:                   # degenerate: fall back to the shift
+        return 1.0, float(np.median(c - t))
+    return float(g), float(s)
+
+
+def depth_shift(mask_t, depth_t, mask_c, depth_c, align=None) -> float:
+    """The constant removed by --depth-align shift (0 for none)."""
+    return depth_alignment(mask_t, depth_t, mask_c, depth_c,
+                           "shift" if (align or DEPTH_ALIGN) == "shift" else "none")[1]
+
+
+def view_metrics(mask_t, depth_t, mask_c, depth_c, mm_per_unit=1.0, shift=0.0, gain=1.0):
+    """All the numbers for one view. Masks are bool, depths float (0 = background).
+    The target's depth is compared as gain * target + shift (depth_alignment)."""
     inter = mask_t & mask_c
     union = mask_t | mask_c
     m = {
@@ -74,7 +114,7 @@ def view_metrics(mask_t, depth_t, mask_c, depth_c, mm_per_unit=1.0):
     known = inter & (depth_t > 0) & (depth_c > 0)
     n_union, n_inter, n_known = int(union.sum()), int(inter.sum()), int(known.sum())
     if n_known:
-        err = np.abs(depth_c[known] - depth_t[known]).astype(np.float64)
+        err = np.abs(depth_c[known] - shift - gain * depth_t[known]).astype(np.float64)
         capped = float(np.minimum(err, DEPTH_CAP).sum())
     else:
         capped = 0.0
@@ -88,6 +128,7 @@ def view_metrics(mask_t, depth_t, mask_c, depth_c, mm_per_unit=1.0):
         m.update(depth_mae=None, depth_rmse=None, depth_p95=None)
     for k in ("depth_mae", "depth_rmse", "depth_p95"):
         m[k + "_mm"] = None if m[k] is None else m[k] * mm_per_unit
+    m["depth_shift"], m["depth_gain"] = shift, gain
     return m
 
 
@@ -184,7 +225,7 @@ def signed_colormap(e, vmax):
     return out
 
 
-def signed_depth_image(mask_t, depth_t, mask_c, depth_c, vmax=SIGNED_VMAX):
+def signed_depth_image(mask_t, depth_t, mask_c, depth_c, vmax=SIGNED_VMAX, shift=0.0, gain=1.0):
     """Outline and signed depth error in one image: grey background, light red = target
     only, light blue = candidate only, and where both cover the pixel the signed depth error
     (white = right depth, orange = candidate surface behind the target's, purple = in front)."""
@@ -194,17 +235,18 @@ def signed_depth_image(mask_t, depth_t, mask_c, depth_c, vmax=SIGNED_VMAX):
     img[mask_t & ~mask_c] = SIGNED_MISSING
     img[mask_c & ~mask_t] = SIGNED_EXTRA
     known = mask_t & mask_c & (depth_t > 0) & (depth_c > 0)
-    img[known] = signed_colormap(depth_c[known].astype(np.float64) - depth_t[known], vmax)
+    img[known] = signed_colormap(depth_c[known].astype(np.float64) - shift
+                                 - gain * depth_t[known], vmax)
     return img
 
 
-def depth_error_image(mask_t, depth_t, mask_c, depth_c, vmax):
+def depth_error_image(mask_t, depth_t, mask_c, depth_c, vmax, shift=0.0, gain=1.0):
     img = overlay_image(mask_t, mask_c)
     # dim the red/blue so the heatmap is what stands out
     for sel, col in ((mask_t & ~mask_c, MISSING), (mask_c & ~mask_t, EXTRA)):
         img[sel] = (np.array(col) * 0.35 + np.array(BG) * 0.65).astype(np.uint8)
     inter = mask_t & mask_c & (depth_t > 0) & (depth_c > 0)
-    img[inter] = colormap(np.abs(depth_c[inter] - depth_t[inter]) / vmax)
+    img[inter] = colormap(np.abs(depth_c[inter] - shift - gain * depth_t[inter]) / vmax)
     return img
 
 
@@ -251,7 +293,10 @@ def load_views(run_dir: Path):
     return views, info
 
 
-def compare(target_dir: Path, cand_dir: Path, out: Path, depth_vmax=0.05, thumb=256):
+def compare(target_dir: Path, cand_dir: Path, out: Path, depth_vmax=0.05, thumb=256,
+            depth_align=None):
+    """depth_align: "none", "shift" or "scale_shift" (see DEPTH_ALIGN, the default)."""
+    depth_align = depth_align or DEPTH_ALIGN
     tv, tinfo = load_views(target_dir)
     cv, cinfo = load_views(cand_dir)
     if tinfo["normalization"] != cinfo["normalization"]:
@@ -267,13 +312,15 @@ def compare(target_dir: Path, cand_dir: Path, out: Path, depth_vmax=0.05, thumb=
     per_view, tiles = {}, []
     for v, (mt, dt) in tv.items():
         mc, dc = cv[v]
-        m = view_metrics(mt, dt, mc, dc, mm)
+        g, sh = depth_alignment(mt, dt, mc, dc, depth_align)
+        m = view_metrics(mt, dt, mc, dc, mm, sh, g)
         per_view[v] = m
         ov = overlay_image(mt, mc)
-        de = depth_error_image(mt, dt, mc, dc, depth_vmax)
+        de = depth_error_image(mt, dt, mc, dc, depth_vmax, sh, g)
         Image.fromarray(ov).save(out / f"{v}_overlay.png")
         Image.fromarray(de).save(out / f"{v}_depth_err.png")
-        Image.fromarray(signed_depth_image(mt, dt, mc, dc)).save(out / f"{v}_depth_signed.png")
+        Image.fromarray(signed_depth_image(mt, dt, mc, dc, shift=sh, gain=g)).save(
+            out / f"{v}_depth_signed.png")
         dtxt = "depth n/a" if m["depth_mae"] is None else f"depth MAE {m['depth_mae_mm']:.2f} mm"
         small = lambda a: np.asarray(Image.fromarray(a).resize((thumb, thumb), Image.NEAREST))
         tiles.append((_label(small(ov), [v, f"IoU {m['iou']:.3f}"]), _label(small(de), [v, dtxt])))
@@ -288,6 +335,7 @@ def compare(target_dir: Path, cand_dir: Path, out: Path, depth_vmax=0.05, thumb=
         "mean_depth_mae_mm": float(np.mean(depths)) * mm if depths else None,
         "mean_depth_err": float(np.mean([m["depth_err"] for m in per_view.values()])),
         "mm_per_unit": mm, "depth_vmax": depth_vmax, "signed_vmax": SIGNED_VMAX,
+        "depth_align": depth_align,
         "views": per_view,
     }
     (out / "report.json").write_text(json.dumps(report, indent=2) + "\n")
