@@ -6,8 +6,9 @@ from types import SimpleNamespace
 import budget_guard
 
 
-def _s(state="running", spent=0.0, done=0, per_part=0.0):
-    return {"state": state, "spent": spent, "done": done, "per_part": per_part}
+def _s(state="running", spent=0.0, done=0, per_part=0.0, crashed=0):
+    return {"state": state, "spent": spent, "done": done, "per_part": per_part,
+            "crashed": crashed}
 
 
 def test_stop_rules():
@@ -38,3 +39,13 @@ def test_stop_matches_only_its_own_config():
     finally:
         for p in procs.values():
             p.kill()
+
+
+def test_crash_breaker():
+    args = SimpleNamespace(cap=None, total_cap=None, max_per_part=None, min_parts=3,
+                           max_crashed=3)
+    status = {"rc_img": _s(spent=4.0, done=5, crashed=3), "rc_cam": _s(spent=4.0, done=5, crashed=2),
+              "rc_old": _s(state="finished", crashed=5)}
+    assert budget_guard.decide(status, args) == {"rc_img": "3 parts crashed (limit 3)"}
+    args.max_crashed = None                                                  # off by default
+    assert budget_guard.decide(status, args) == {}
