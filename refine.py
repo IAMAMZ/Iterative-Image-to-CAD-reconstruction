@@ -503,7 +503,9 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
 
     w = weights if opts.weights and views is None else None   # one view: nothing to cross-check
     cur = score(target_dir, part_out / "init", w, views, gsig)
-    bbox_source = "hull" if opts.bbox_from == "masks" else None
+    # what the prompts call the starting box: the part's actual source (start_bbox may have
+    # fallen back from an empty visual hull to the depth box)
+    bbox_source = getattr(agent, "bbox_source", None)
     fit0 = None
     if opts.mask_fit:          # the start, scaled and moved to the silhouettes (row 0 = after)
         fitted, center, fit0 = mask_fit_step(target_dir, cur, run_dir / "init_fit", center, w,
@@ -830,6 +832,41 @@ def _usage_delta(a, b):
             "output_tokens": b["output_tokens"] - a["output_tokens"]}
 
 
+SKIPPED = "skipped.json"   # parts/<part>/internal/: the run produced no program for this part
+
+
+def skip_part(part_out: Path, reason: str):
+    """Record that this part has no program (an invalid output, not a crash: rerunning the
+    same inputs gives the same result), so scoring can count it as a failure."""
+    (part_out / layout.INTERNAL / SKIPPED).write_text(json.dumps({"reason": reason}) + "\n")
+    print(f"  {reason}; skipping part", flush=True)
+
+
+def start_bbox(target: Path, rig: dict, bbox_from: str):
+    """The starting box. -> (lo, hi, source, notes); lo is None if nothing usable is found.
+    masks: the silhouettes' visual hull. It is EMPTY when the cameras and masks contradict
+    each other (on RealCAD test50, VGGT's cameras on 14 of 50 parts) and unbounded or
+    degenerate with too few views, so it falls back to the depth box (logged in notes).
+    depth: the back-projected target depth only, as before."""
+    notes = []
+    n_views = len(json.loads(layout.info(target).read_text())["views"])
+    for src in (("masks", "depth") if bbox_from == "masks" else ("depth",)):
+        if src == "masks" and n_views < 2:        # one silhouette bounds nothing along its rays
+            notes.append(f"masks: a visual hull needs 2+ views (this target has {n_views})")
+            continue
+        try:
+            lo, hi = mask_fit.hull_bbox(target, rig) if src == "masks" \
+                else measure_bbox(target, rig)
+        except Exception as e:  # noqa: BLE001 - try the next source
+            notes.append(f"{src}: {type(e).__name__}: {str(e)[:120]}")
+            continue
+        lo, hi = np.asarray(lo, float), np.asarray(hi, float)
+        if np.isfinite(lo).all() and np.isfinite(hi).all() and (hi - lo > 0).all():
+            return lo, hi, "hull" if src == "masks" else "depth", notes
+        notes.append(f"{src}: not a finite, non-empty box")
+    return None, None, None, notes
+
+
 def prepare_init(args, agent, target, part_out, lo, hi, center, target_img):
     """Build the shared first program (cadrille's, or the agent's own). -> ok"""
     if args.init is None:
@@ -988,25 +1025,41 @@ def main(argv=None):
         for target in targets:
             part_out = args.out / "parts" / target.name
             (part_out / layout.INTERNAL).mkdir(parents=True, exist_ok=True)
-            rig = load_rig_for(target)        # photo targets bring their own cameras
-            lo, hi = (mask_fit.hull_bbox(target, rig) if args.bbox_from == "masks"
-                      else measure_bbox(target, rig))
-            center = (lo + hi) / 2
-            target_img = render_grid(target)
-            weights = view_weights(target, rig)
-            (part_out / layout.INTERNAL / "view_weights.json").write_text(
-                json.dumps(weights, indent=2))
-            agent = Agent(args.model, args.think, args.repairs, args.backend, args.sandbox,
-                          json.loads(layout.info(target).read_text()).get("view_desc"))
-            agent.bbox_source = "hull" if args.bbox_from == "masks" else None
-            print(f"{target.name}: measured bbox {np.round(hi - lo, 1).tolist()} units",
-                  flush=True)
-            try:
-                if not prepare_init(args, agent, target, part_out, lo, hi, center, target_img):
-                    print("  no valid first program; skipping part", flush=True)
+            (part_out / layout.INTERNAL / SKIPPED).unlink(missing_ok=True)
+            try:                              # a bad target skips this part, not the run
+                rig = load_rig_for(target)    # photo targets bring their own cameras
+                lo, hi, bbox_src, tried = start_bbox(target, rig, args.bbox_from)
+                (part_out / layout.INTERNAL / "bbox.json").write_text(json.dumps(
+                    {"requested": args.bbox_from, "source": bbox_src, "tried": tried,
+                     "lo": None if lo is None else lo.tolist(),
+                     "hi": None if hi is None else hi.tolist()}, indent=2))
+                if lo is None:
+                    skip_part(part_out, "no usable starting box: " + "; ".join(tried))
+                    continue
+                if tried:
+                    print(f"  starting box from {bbox_src} ({'; '.join(tried)})", flush=True)
+                center = (lo + hi) / 2
+                target_img = render_grid(target)
+                weights = view_weights(target, rig)
+                (part_out / layout.INTERNAL / "view_weights.json").write_text(
+                    json.dumps(weights, indent=2))
+                agent = Agent(args.model, args.think, args.repairs, args.backend, args.sandbox,
+                              json.loads(layout.info(target).read_text()).get("view_desc"))
+                agent.bbox_source = "hull" if bbox_src == "hull" else None
+                print(f"{target.name}: measured bbox {np.round(hi - lo, 1).tolist()} units",
+                      flush=True)
+                usage = {"start": agent.usage()}    # per-arm rows leave out the shared calls
+                usage_f = part_out / layout.INTERNAL / "usage.json"
+                ok = prepare_init(args, agent, target, part_out, lo, hi, center, target_img)
+                usage["after_init"] = agent.usage()
+                usage_f.write_text(json.dumps(usage, indent=2))
+                if not ok:
+                    skip_part(part_out, "no valid first program")
                     continue
                 questions = part_questions(agent, part_out, target_img) \
                     if any(ARMS[a]["qa"] for a in arms) else []
+                usage["after_questions"] = agent.usage()
+                usage_f.write_text(json.dumps(usage, indent=2))
                 views, arm_img = None, target_img
                 if args.views == "worst":            # fixed for the run, from round 0
                     init_dir = part_out / "init"
@@ -1021,6 +1074,8 @@ def main(argv=None):
                 for i, arm in enumerate(arms):
                     refine_part(agent, arm, target, part_out, args, lo, hi, center, arm_img,
                                 weights, questions, args.seed + i, views)
+                usage["end"] = agent.usage()
+                usage_f.write_text(json.dumps(usage, indent=2))
             except Exception:
                 traceback.print_exc(file=sys.stdout)
                 print(f"  {target.name} crashed; continuing with the next part", flush=True)
