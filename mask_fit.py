@@ -46,8 +46,8 @@ def low_res_rig(rig: dict, res=FIT_RES) -> tuple[dict, float]:
             K = np.array(cam_K(c, rig), float)
             K[0, 0] *= w / rig["width"]
             K[1, 1] *= h / rig["height"]
-            K[0, 2] = (K[0, 2] + 0.5) * w / rig["width"] - 0.5
-            K[1, 2] = (K[1, 2] + 0.5) * h / rig["height"] - 0.5
+            K[0, 2] *= w / rig["width"]     # pixel-edge convention (cx = W/2 at image centre)
+            K[1, 2] *= h / rig["height"]
             c["K"] = K.tolist()
         out["cameras"].append(c)
     return out, f
@@ -214,7 +214,7 @@ def apply_scale(src: str, scale, note: str) -> str:
         return base
     block = (f"\n{BEGIN}: {note}\n"
              "# The finished solid, scaled per axis (X, Y, Z) to best match the photo silhouettes.\n"
-             "# Fold these factors into your dimensions (and delete this block), or keep it.\n"
+             "# Keep this block untouched, OR multiply your X, Y, Z dimensions by these factors and delete it.\n"
              "import cadquery as _cq\n"
              f"_mask_fit_scale = ({total[0]}, {total[1]}, {total[2]})\n"
              "_sx, _sy, _sz = _mask_fit_scale\n"

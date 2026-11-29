@@ -294,12 +294,20 @@ RESIDUAL_TEXT = {
               "thick). Darker = larger error; full colour at about 5% of the part's size.",
 }
 # --depth-align shift: the target's depth is only known up to a distance per view
+RESIDUAL_TEXT["depth_shift"] = RESIDUAL_TEXT["depth"] + (
+    " The depth is compared RELATIVELY: in each view our whole surface is first moved "
+    "towards or away from the camera to best match the target's, so a uniform distance "
+    "offset means nothing; only relative depth differences across the part show up.")
 RESIDUAL_TEXT["signed_shift"] = RESIDUAL_TEXT["signed"] + (
     " The depth is compared RELATIVELY: in each view our whole surface is first moved "
     "towards or away from the camera to best match the target's, so a uniform colour means "
     "nothing; read the differences between regions (one face orange while the rest is white "
     "= that face is set back relative to the rest).")
 # --depth-align scale_shift: known up to a distance AND a depth scale per view
+RESIDUAL_TEXT["depth_scale_shift"] = RESIDUAL_TEXT["depth"] + (
+    " The depth is compared RELATIVELY: in each view the target's depth is first moved and "
+    "stretched along the view direction to best match ours, so only the relative relief of "
+    "the surface counts.")
 RESIDUAL_TEXT["signed_scale_shift"] = RESIDUAL_TEXT["signed"] + (
     " The depth is compared RELATIVELY: in each view the target's depth is first moved and "
     "stretched along the view direction to best match ours, so only the SHAPE of the surface "
@@ -498,7 +506,7 @@ def repair_prompt(error):
 
 
 VLM_JUDGE = """Image 1 is the TARGET part. Image 2 is reconstruction A. Image 3 is \
-reconstruction B. All three are rendered by the same 4 cameras.
+reconstruction B. All three are rendered from the same camera viewpoint(s).
 {views}
 
 Which reconstruction matches the TARGET's shape more closely (overall form, size, \
@@ -535,7 +543,8 @@ Examples for other parts:
 ANSWER_PROMPT = ANSWER_MARK + """ shown in the picture.
 {views}
 
-Remember that the 4 images are all of the same object from different angles. The answer \
+When multiple views are shown, remember that they are all of the same object from \
+different angles. The answer \
 to each question must be one of "Yes", "No" or "Unclear". Answer "Unclear" when you are \
 unsure or the pictures do not show enough. Give reasoning for every answer, in this format:
 

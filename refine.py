@@ -146,10 +146,13 @@ def detail_strip(target_dir: Path, cand_dir: Path, weights=None, tile=256, margi
     -> (png bytes, view) or (None, None)."""
     tv, _ = load_views(target_dir)
     cv, _ = load_views(cand_dir)
+    vs = list(views or tv)
+    ws = None if weights is None else [float(weights.get(v, 1.0)) for v in vs]
+    use_w = ws is not None and all(np.isfinite(x) for x in ws) and sum(ws) > 0
     best = (0, None, None)
-    for v in (views or tv):
+    for v in vs:
         area, box = largest_residual(tv[v][0], cv[v][0])
-        area *= 1.0 if weights is None else float(weights.get(v, 1.0))
+        area *= float(weights.get(v, 1.0)) if use_w else 1.0
         if box and area > best[0]:
             best = (area, v, box)
     _, v, box = best
@@ -337,11 +340,13 @@ def part_questions(agent, part_out: Path, target_img):
     f = part_out / "questions.json"
     if f.exists():
         return json.loads(f.read_text())["questions"]
+    u0 = agent.usage()
     qs, raw = agent.questions(target_img)
     ans, raw_a = agent.answer(qs, target_img) if qs else ([], "")
     kept = [q for q, a in zip(qs, ans) if a == "yes"]
     f.write_text(json.dumps({"questions": kept, "generated": qs, "target_answers": ans,
-                             "reply": raw, "target_reply": raw_a}, indent=2))
+                             "reply": raw, "target_reply": raw_a,
+                             "usage": _usage_delta(u0, agent.usage())}, indent=2))
     return kept
 
 
@@ -582,7 +587,8 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
                     kinds.append("overlay")
                 if sig in ("both", "depth"):
                     images.append(diff_grid(cur["dir"], "_depth_err", views=views))
-                    kinds.append("depth")
+                    kinds.append({"shift": "depth_shift",
+                                  "scale_shift": "depth_scale_shift"}.get(opts.depth_align, "depth"))
             if opts.detail:
                 zoom = ("_depth_signed" if opts.residual_view == "signed"
                         else "_depth_err" if sig == "depth" else "_overlay")
@@ -1079,7 +1085,10 @@ def main(argv=None):
             except Exception:
                 traceback.print_exc(file=sys.stdout)
                 print(f"  {target.name} crashed; continuing with the next part", flush=True)
-            report.write(args.out)              # README / results stay current mid-run
+            try:
+                report.write(args.out)              # README / results stay current mid-run
+            except Exception as e:  # noqa: BLE001
+                print(f"  (mid-run report skipped: {type(e).__name__}: {e})", flush=True)
         report.write(args.out, finished=True)
     print(f"done: {args.out / 'README.md'}", flush=True)
 

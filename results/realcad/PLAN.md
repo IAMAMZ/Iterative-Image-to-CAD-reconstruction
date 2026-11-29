@@ -34,7 +34,7 @@ Build the targets with `uv run python data/realcad_targets.py --split data/realc
 - **VGGT's own photo-only self-check:** `ok` 27, `inconsistent_views` 18, `symmetric_or_single_view` 5.
 - **VGGT camera vs GT-fit camera of the same photo**, worst view per part:
   - median 100°; **34 of 50 parts have a view off by more than 30°**;
-  - by flag (medians): `ok` 10°, `inconsistent_views` 121°, `symmetric_or_single_view` 156°.
+  - by flag (medians): `ok` 10°, `inconsistent_views` 121°, `symmetric_or_single_view` 156° (among `ok` parts with a non-empty hull, the large raw angles sit near 90° or 180° — rotational symmetries of the part rather than inconsistent silhouettes).
 - **Empty visual hull** (cameras and masks contradict each other, so no solid can explain them): **14 of 50** img parts. That is 12 of the 18 `inconsistent_views` parts and 2 of the 27 `ok` parts, one of them dev `00000797`. 0 of 50 cam parts. So the GT-free hull test and VGGT's self-check largely agree.
 - **Views:** 48 parts have 4 views, `00101787` has 2 and `00103629` has 1 (the other SAM masks were empty).
 - **GT:** watertight for all 50 parts in both frames. In `test50_gt`, 3 parts are flagged `check`, meaning the CAD outline runs past the print: `00106978`, `00088279`, `00026341`.
@@ -48,7 +48,7 @@ So in the img setting, camera estimation fails outright on about a third to a ha
 | Model | `gemini-3.8-flash` on Vertex, `VERTEX_THINKING_LEVEL=medium`, `VERTEX_MAX_OUTPUT_TOKENS=32768`, temperature 1.0 (as Run B) |
 | Start | **Gemini writes round 0** from the photos. cadrille's RealCAD programs are only on Metom's machine; cadrille scores 12.75 % aligned IoU on these photos and works in its own canonical frame, which would need PR #15's orientation search. |
 | Rounds | 6; `--patience 0` (required by `--mask-fit`; patience did not help in Run B) |
-| Method flags (all arms) | `--mask-fit --bbox-from masks --gate-signal mask --depth-align scale_shift`: start from the silhouettes' visual hull; fit every program (per-axis scale and move) to the SAM silhouettes before it is checked; keep an edit only if the silhouettes improve; show the agent depth only up to a per-view scale and shift (VGGT depth has no metric scale). This follows Metom's PR #17 ("remove every use of absolute depth"); fixed here from first principles, not tuned on evaluation parts. |
+| Method flags (all arms) | `--mask-fit --bbox-from masks --gate-signal mask --depth-align scale_shift --no-weights`: start from the silhouettes' visual hull; fit every program (per-axis scale and move) to the SAM silhouettes before it is checked; keep an edit only if the silhouettes improve; show the agent depth only up to a per-view scale and shift, with metric-depth view weights off (VGGT depth has no metric scale). This follows Metom's PR #17 ("remove every use of absolute depth"); fixed here from first principles, not tuned on evaluation parts. |
 | Arms (one `refine.py` call per part, so they **share round 0**) | `geo` (ours): residual images and table, measured gate. `vlm`: CADCodeVerify-style. Verification questions are written once from the target photos and filtered by answering them on the target. Each round the agent sees the failed questions, and a VLM judge decides keep or revert. |
 
 Fairness: both arms get the same mask fit and the same placement. The only differences are what the agent sees and who decides.
@@ -60,8 +60,8 @@ Fairness: both arms get the same mask fit and the same placement. The only diffe
    - **Fix:** render the candidate at 2× and box-filter it the same way, and search the 6 faces of the bounding box with restarts. The plate now comes out 0.989 (z scale), at 17 s per fit instead of 5 s.
    - Tuned only on the synthetic test box.
 2. **An empty visual hull killed the whole lane.** `--bbox-from masks` computed the hull outside the part's `try`, and the hull is empty on 14 img parts. Now the hull falls back to the depth box (logged in `internal/bbox.json`), and one view never counts as a hull. A part with no usable box, or whose first program never builds, writes `internal/skipped.json` and counts as a failure (IoU 0, invalid output), not as missing.
-3. **All-zero view weights gave NaN fit scores.** This happens when every view distrusts the others, as with VGGT cameras that contradict each other. The fit now uses a plain mean, as the gate already does.
-4. **Costs were under-counted.** The shared round-0 call and the verification-question calls were in no arm's cost. `internal/usage.json` now records them, and the scorer adds them: round 0 to every arm, the questions to `vlm`.
+3. **Metric-depth view weights broke on uncalibrated VGGT depth.** `view_weights.py` uses synthetic metric-depth tolerances (`DEPTH_TOL = 0.03`), giving all-zero weights on 26/50 `img` parts (which also dropped `detail_strip`), `< 0.5` on 40/50 parts (disabling `geo_accept`'s per-view drop guard), and single-view weights on 5 parts. `--no-weights` switches them off for RealCAD, and `mask_fit` / `detail_strip` fall back cleanly to uniform weights when all weights are zero.
+4. **Costs and multi-lane monitoring.** The shared round-0 call and verification-question calls were in no arm's cost. `internal/usage.json` and `questions.json` now record them, and both `realcad_eval.py` and `check_runs.py` add them. `check_runs.py` also tracks active parts per lane (`_partN`) rather than flagging parallel lanes as crashes, and preserves all RealCAD CLI flags on reruns.
 
 The full suite passes, except the 4 `test_illegal_shapes.py` cases that also fail on main.
 
@@ -96,7 +96,7 @@ Every program at three stages:
   - VGGT flag;
   - start box from the hull vs the depth fallback (an empty hull means inconsistent measurements);
   - the `gt95` subset.
-- **Secondary, GT-free abstain policy:** refine only when the VGGT flag is `ok` and the hull is non-empty, otherwise keep round 0. This tests whether a system that detects bad measurements does better.
+- **Secondary, GT-free abstain policy:** refine only when the VGGT flag is `ok` and the hull is non-empty, otherwise fall back to `round0` or `init` (before any camera-dependent silhouette fit). This tests whether a system that detects bad measurements does better.
 - **Sensitivity:** the same tables without the 3 `check` parts.
 - One seed. The seed-noise floor from Run A/B (`abl_main` vs `abl_main_s1`) is pending from Teo; differences below it are not findings.
 
@@ -116,8 +116,8 @@ Every program at three stages:
 | step | what | cost (est.) | time (est.) |
 |---|---|---|---|
 | pilot | `bash run_realcad.sh pilot`: 2 dev parts × {img, cam} × {geo, vlm} | ~$5 | ~1 h |
-| main | `bash run_realcad.sh main`: img {geo, vlm} + cam {geo}, 48 parts, 8 + 4 lanes | ~$80 (geo $0.40/part as in Run B; vlm ~$0.8–1.1/part, ~3 calls a round: answer, edit, judge) | ~5–6 h |
-| optional | `full` instead of `main` (adds cam vlm, the 2×2) | +~$45 | +~2 h on 4 more lanes |
+| main | `bash run_realcad.sh main`: img {geo, vlm} + cam {geo}, 48 parts, 4 + 2 lanes | ~$80 (geo $0.40/part as in Run B; vlm ~$0.8–1.1/part, ~3 calls a round: answer, edit, judge) | ~5–6 h |
+| optional | `full` instead of `main` (adds cam vlm, the 2×2) | +~$45 | +~2 h on 2 more lanes |
 
 - **Pilot gates the main run.** The pilot must finish both settings without crashes, with every stage scored by `realcad_eval.py --glob 'runs/*_rcpilot_*' --parts data/realcad/test50_dev.txt`. Its measured $/part sets the real budget. **Stop and re-plan** if vlm is above $1.5/part or geo above $0.8/part.
 - **Watch with** `check_runs.py --glob 'runs/*_rc_*' --parts data/realcad/test50_eval.txt --watch 600 --budget <cap>`.
@@ -132,17 +132,6 @@ Every program at three stages:
 - **Oracle leaks.** GT-fit cameras carry the CAD axes, centre and size. The cam setting is an upper bound, not a deployable result.
 - **VLM judge implementation.** Our `vlm` arm is CADCodeVerify-*style* in our harness (same model, start, images and placement), not their released code.
 - **Code changes before evaluation.** The mask-fit change (§4) alters the method relative to Metom's two-part results. It was validated on synthetic boxes only.
-
-## 10. For the reviewer (Carbon)
-
-Please check:
-1. `mask_fit.fit`: the face parameterisation, the bounds and penalty, the never-worse guard, and the supersampled comparison.
-2. `refine.start_bbox` and the moved per-part `try`. Is any part now silently skipped that used to run?
-3. `realcad_eval.to_cad` is the exact inverse of `realcad_targets.build_target`. The tests check that gt.stl maps back onto the CAD mesh.
-4. `align`: the symmetric ICP, the scale, the 24 starts, and whether it can inflate IoU.
-5. Is the OpenRealCAD convention right against DeepCAD's `evaluate_ae_cd.py`? Also its out-of-bound rescale.
-6. Cost attribution (`stage_cost`, `usage.json`).
-7. **The design:** dev/eval split, the primary endpoints, the Holm family, the strata defined without GT, and whether a fairer published comparison exists.
 
 ## Deviations
 

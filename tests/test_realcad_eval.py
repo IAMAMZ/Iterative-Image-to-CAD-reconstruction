@@ -143,3 +143,131 @@ def test_stage_cost():
     assert re_.stage_cost(st, "final", False) == pytest.approx(0.35)
     assert re_.stage_cost(st, "final", True) == pytest.approx(0.45)
     assert re_.stage_cost({"cost_init": None}, "final", True) is None
+
+
+def test_questions_usage_cached_and_abstain_columns(tmp_path):
+    prices = {"input_per_m": 1.0, "output_per_m": 2.0}
+    run = _fake_run(tmp_path, arm="vlm")
+    pd = run / "parts" / "00017363"
+    (pd / "init" / "internal").mkdir(parents=True)
+    (pd / "init" / "internal" / "init.json").write_text(json.dumps({
+        "ok": True, "transcript": [{"prompt_tokens": 1000, "output_tokens": 500}]}))
+    (pd / "internal").mkdir(parents=True)
+    # simulate cached questions.json on rerun where usage.json delta is 0
+    (pd / "internal" / "usage.json").write_text(json.dumps({
+        "start": {"prompt_tokens": 0, "output_tokens": 0},
+        "after_init": {"prompt_tokens": 1000, "output_tokens": 500},
+        "after_questions": {"prompt_tokens": 1000, "output_tokens": 500}}))
+    (pd / "questions.json").write_text(json.dumps({
+        "questions": ["Is it flat?"],
+        "usage": {"prompt_tokens": 2000, "output_tokens": 1000}}))
+    (pd / "vlm").mkdir()
+    (pd / "vlm" / "log.jsonl").write_text(json.dumps({"round": 0, "mask_fit": {"kept": True}}) + "\n")
+    (pd / "vlm" / "result.json").write_text(json.dumps({
+        "final_dir": str(pd / "vlm" / "final"), "prompt_tokens": 3000, "output_tokens": 1500}))
+    st = re_.part_state(run, "00017363", "vlm", prices)
+    assert st["cost_init"] == pytest.approx((1000 + 2 * 500) / 1e6)
+    assert st["cost_questions"] == pytest.approx((2000 + 2 * 1000) / 1e6)
+    assert re_.stage_cost(st, "final", True) == pytest.approx((6000 + 2 * 3000) / 1e6)
+
+    # abstain table includes both round0 and init fallbacks
+    import argparse
+    args = argparse.Namespace(glob="runs/*_rc_*", parts=tmp_path / "parts.txt", out=tmp_path / "out")
+    rows = [
+        {"config": "rc_img/geo", "setting": "realcad_test50", "stage": "init", "part": "p_ok",
+         "status": "ok", "iou_aln": 0.30, "vggt_flag": "ok", "bbox_source": "hull", "gt95": True},
+        {"config": "rc_img/geo", "setting": "realcad_test50", "stage": "round0", "part": "p_ok",
+         "status": "ok", "iou_aln": 0.40, "vggt_flag": "ok", "bbox_source": "hull", "gt95": True},
+        {"config": "rc_img/geo", "setting": "realcad_test50", "stage": "final", "part": "p_ok",
+         "status": "ok", "iou_aln": 0.60, "vggt_flag": "ok", "bbox_source": "hull", "gt95": True},
+        {"config": "rc_img/geo", "setting": "realcad_test50", "stage": "init", "part": "p_bad",
+         "status": "ok", "iou_aln": 0.50, "vggt_flag": "inconsistent_views", "bbox_source": "depth", "gt95": False},
+        {"config": "rc_img/geo", "setting": "realcad_test50", "stage": "round0", "part": "p_bad",
+         "status": "ok", "iou_aln": 0.20, "vggt_flag": "inconsistent_views", "bbox_source": "depth", "gt95": False},
+        {"config": "rc_img/geo", "setting": "realcad_test50", "stage": "final", "part": "p_bad",
+         "status": "ok", "iou_aln": 0.10, "vggt_flag": "inconsistent_views", "bbox_source": "depth", "gt95": False},
+    ]
+    args.out.mkdir()
+    re_.write_readme(args, rows, ["p_ok", "p_bad"], {})
+    md = (args.out / "README.md").read_text()
+    assert "abstain → round0" in md and "abstain → init" in md
+    # final=(0.60+0.10)/2=0.350, abstain->round0=(0.60+0.20)/2=0.400, abstain->init=(0.60+0.50)/2=0.550
+    assert "| rc_img/geo | 2 | 0.350 | 0.300 | 0.400 | 0.400 | 0.550 | 1 |" in md
+
+
+def test_detail_strip_all_zero_weights_falls_back(tmp_path):
+    from PIL import Image
+    import refine
+    for sub, box_w in (("t", 60), ("c", 30)):
+        d = tmp_path / sub
+        (d / "renders").mkdir(parents=True)
+        (d / "internal").mkdir()
+        (d / "diff").mkdir()
+        m = np.zeros((128, 128), np.uint8)
+        m[20:80, 20:20 + box_w] = 255
+        Image.fromarray(m).save(d / "renders" / "v1_mask.png")
+        Image.fromarray(np.zeros((128, 128, 3), np.uint8)).save(d / "renders" / "v1.png")
+        if sub == "c":
+            Image.fromarray(np.zeros((128, 128, 3), np.uint8)).save(d / "diff" / "v1_overlay.png")
+        np.savez(d / "internal" / "depth.npz", v1=np.zeros((128, 128), np.float32))
+        (d / "internal" / "info.json").write_text(json.dumps({
+            "views": ["v1"], "mask_source": "png"}))
+    png, v = refine.detail_strip(tmp_path / "t", tmp_path / "c", weights={"v1": 0.0})
+    assert v == "v1" and png is not None
+
+
+def test_check_runs_multilane_and_realcad_flags(tmp_path, monkeypatch):
+    import argparse
+    import os
+    import time
+    import check_runs
+    monkeypatch.setattr(check_runs, "ROOT", tmp_path)
+    parts_f = tmp_path / "parts.txt"
+    parts_f.write_text("p1\np2\np3\np4\n")
+    cfg = {"arm": "geo,vlm", "arms": ["geo", "vlm"], "rounds": 6, "weights": False,
+           "mask_fit": True, "bbox_from": "masks", "gate_signal": "mask",
+           "depth_align": "scale_shift", "prices": {"input_per_m": 1.0, "output_per_m": 2.0},
+           "targets": {p: f"data/generated/targets/realcad_test50/{p}" for p in ("p1", "p2", "p3", "p4")}}
+    cmd = check_runs.rerun_command(cfg, ["p4"], "rc_img_part3")
+    for flag in ("--mask-fit", "--bbox-from masks", "--gate-signal mask",
+                 "--depth-align scale_shift", "--no-weights", "--arm geo,vlm", "--rounds 6"):
+        assert flag in cmd
+
+    # Two active parallel lanes: lane 1 finished p1 and is working on p2; lane 2 crashed on p3
+    # earlier and is now working on p4. Only p3 should count as crashed.
+    now = time.time()
+    r1 = tmp_path / "runs" / "2026-11-29_rc_img_part1"
+    r2 = tmp_path / "runs" / "2026-11-29_rc_img_part2"
+    for r in (r1, r2):
+        (r / "parts").mkdir(parents=True)
+        (r / "config.json").write_text(json.dumps(cfg))
+        (r / "log.txt").write_text("started\n")
+    # p1 done in r1 with shared init + questions usage
+    p1 = r1 / "parts" / "p1"
+    (p1 / "internal").mkdir(parents=True)
+    (p1 / "internal" / "usage.json").write_text(json.dumps({
+        "start": {"prompt_tokens": 0, "output_tokens": 0},
+        "after_init": {"prompt_tokens": 1000, "output_tokens": 500},
+        "after_questions": {"prompt_tokens": 2000, "output_tokens": 1000}}))
+    for a in ("geo", "vlm"):
+        (p1 / a).mkdir()
+        (p1 / a / "result.json").write_text(json.dumps({"prompt_tokens": 500, "output_tokens": 250}))
+    # p2 active in r1
+    (r1 / "parts" / "p2" / "geo").mkdir(parents=True)
+    (r1 / "parts" / "p2" / "geo" / "log.jsonl").write_text(json.dumps({"prompt_tokens": 100, "output_tokens": 50}) + "\n")
+    # p3 older crash in r2, p4 active in r2
+    p3 = r2 / "parts" / "p3" / "geo"
+    p4 = r2 / "parts" / "p4" / "geo"
+    p3.mkdir(parents=True)
+    p4.mkdir(parents=True)
+    (p3 / "log.jsonl").write_text("{}\n")
+    os.utime(p3 / "log.jsonl", (now - 300, now - 300))
+    (p4 / "log.jsonl").write_text("{}\n")
+    os.utime(p4 / "log.jsonl", (now - 5, now - 5))
+
+    args = argparse.Namespace(glob="runs/*_rc_*", parts=parts_f, budget=20.0, stale=15.0, retry_warn=10)
+    lines, status = check_runs.check(args)
+    assert status["rc_img"]["state"] == "running"
+    assert status["rc_img"]["done"] == 1
+    assert status["rc_img"]["missing"] == 1        # only p3 crashed; p2 and p4 are active
+    assert "working on 2 parts" in "\n".join(lines)
