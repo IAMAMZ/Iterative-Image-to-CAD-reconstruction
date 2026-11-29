@@ -43,6 +43,10 @@ FLAGS = [  # (config key, default, how to write it)
     ("images", True, lambda v: ["--no-images"]),
     ("geo_signal", "both", lambda v: ["--geo-signal", v]),
     ("residual_view", "split", lambda v: ["--residual-view", v]),
+    ("mask_fit", False, lambda v: ["--mask-fit"]),
+    ("bbox_from", "depth", lambda v: ["--bbox-from", v]),
+    ("gate_signal", "same", lambda v: ["--gate-signal", v]),
+    ("depth_align", "none", lambda v: ["--depth-align", v]),
     ("views", "all", lambda v: ["--views", v]),
     ("feedback", "image", lambda v: ["--feedback", v]),
     ("gate", "on", lambda v: ["--gate", v]),
@@ -67,13 +71,41 @@ def read_jsonl(f: Path):
     return rows
 
 
+def _shared_tokens(d: Path, arms) -> tuple[int, int]:
+    """Tokens spent before per-arm loops: shared round-0 init + verification questions."""
+    p = o = 0
+    uf = d / "internal" / "usage.json"
+    u = json.loads(uf.read_text()) if uf.exists() else {}
+    init = d / "init" / "internal" / "init.json"
+    tr = json.loads(init.read_text()).get("transcript") if init.exists() else None
+    if tr is not None:
+        p += sum(t.get("prompt_tokens") or 0 for t in tr)
+        o += sum(t.get("output_tokens") or 0 for t in tr)
+    elif "after_init" in u:
+        st = u.get("start") or {}
+        p += (u["after_init"].get("prompt_tokens") or 0) - (st.get("prompt_tokens") or 0)
+        o += (u["after_init"].get("output_tokens") or 0) - (st.get("output_tokens") or 0)
+    if any(a in {"vlm", "hybrid", "gsolver"} for a in arms):
+        qf = d / "questions.json"
+        qu = json.loads(qf.read_text()).get("usage") if qf.exists() else None
+        if qu:
+            p += qu.get("prompt_tokens") or 0
+            o += qu.get("output_tokens") or 0
+        elif "after_questions" in u and "after_init" in u:
+            p += (u["after_questions"].get("prompt_tokens") or 0) - (u["after_init"].get("prompt_tokens") or 0)
+            o += (u["after_questions"].get("output_tokens") or 0) - (u["after_init"].get("output_tokens") or 0)
+    return p, o
+
+
 def part_state(run: Path, part: str, arms) -> tuple[str, int, int]:
     """-> (state, prompt tokens, output tokens) for one part in one run folder.
     state: done | skipped | started | absent."""
     d = run / "parts" / part
     if not d.exists():
         return "absent", 0, 0
-    p = o = 0
+    p, o = _shared_tokens(d, arms)
+    if (d / "internal" / "skipped.json").exists():
+        return "skipped", p, o
     done = True
     for arm in arms:
         res = d / arm / "result.json"
@@ -100,8 +132,9 @@ def rerun_command(cfg: dict, parts, name: str) -> str:
     known = cfg.get("targets", {})
     folder = str(Path(next(iter(known.values()))).parent) if known else "data/generated/targets"
     targets = [known.get(p, f"{folder}/{p}") for p in parts]  # same folder as the run's others
+    arm_arg = cfg.get("arm") or (",".join(cfg["arms"]) if cfg.get("arms") else "main")
     cmd = ["caffeinate", "-dims", "uv", "run", "python", "refine.py", *targets,
-           "--arm", cfg.get("arm", "main")]
+           "--arm", arm_arg]
     if cfg.get("init"):
         cmd += ["--init", cfg["init"]]
     for key, default, write in FLAGS:
@@ -130,38 +163,50 @@ def check(args) -> tuple[list[str], dict]:
         arms = cfgs[0].get("arms") or [cfgs[0].get("arm")]
         price = cfgs[0].get("prices") or {}
         pin, pout = price.get("input_per_m", 0), price.get("output_per_m", 0)
-        rank = {"done": 3, "started": 2, "skipped": 1, "absent": 0}
+        rank = {"done": 4, "active": 3, "skipped": 2, "crashed": 1, "absent": 0}
         best = {p: ("absent", 0.0, 0.0) for p in expected}  # part -> (state, $, mtime)
         spent, retries = 0.0, 0
-        newest = 0.0
+        any_running = False
         for r in runs:
             log = r / "log.txt"
+            r_newest = log.stat().st_mtime if log.exists() else 0.0
             if log.exists():
                 retries += log.read_text(errors="replace").count("[vertex]")
-                newest = max(newest, log.stat().st_mtime)
+            r_running = time.time() - r_newest < args.stale * 60
+            any_running = any_running or r_running
+            r_started = []
             for p in expected:
                 st, pt, ot = part_state(r, p, arms)
                 usd = pt / 1e6 * pin + ot / 1e6 * pout
                 spent += usd
-                if rank[st] > rank[best[p][0]]:   # done beats in progress beats skipped
+                if st == "started":
                     d = r / "parts" / p
-                    mtime = max((f.stat().st_mtime for f in d.rglob("*")), default=0.0) \
-                        if st == "started" else 0.0
+                    mtime = max((f.stat().st_mtime for f in d.rglob("*")), default=0.0)
+                    r_started.append((mtime, p, usd))
+                elif rank[st] > rank[best[p][0]]:   # done beats active beats skipped beats crashed
+                    best[p] = (st, usd, 0.0)
+            r_started.sort()   # oldest first; in a live lane only its newest started part is active
+            for i, (mtime, p, usd) in enumerate(r_started):
+                st = "active" if (r_running and i == len(r_started) - 1) else "crashed"
+                if rank[st] > rank[best[p][0]]:
                     best[p] = (st, usd, mtime)
         done = [p for p in expected if best[p][0] == "done"]
         skipped = [p for p in expected if best[p][0] == "skipped"]
-        started = sorted((p for p in expected if best[p][0] == "started"),
-                         key=lambda p: best[p][2])     # oldest activity first
+        active = sorted((p for p in expected if best[p][0] == "active"),
+                        key=lambda p: best[p][2])
+        crashed = sorted((p for p in expected if best[p][0] == "crashed"),
+                         key=lambda p: best[p][2])
         absent = [p for p in expected if best[p][0] == "absent"]
-        running = time.time() - newest < args.stale * 60
-        crashed = started[:-1] if running else started   # the newest one may still be running
+        running = any_running
         state = ("finished" if len(done) == len(expected) else "running" if running
                  else "STOPPED" if crashed or skipped else "paused")  # paused: a batch ended cleanly
         per_part = sum(best[p][1] for p in done) / len(done) if done else 0.0
         proj = spent + per_part * (len(expected) - len(done)) if done else 0.0
         note = []
-        if running and started:
-            note.append(f"working on {started[-1]}")
+        if running and active:
+            note.append(f"working on {active[-1]}" if len(active) == 1
+                        else f"working on {len(active)} parts ({', '.join(active[:3])}"
+                             f"{'...' if len(active) > 3 else ''})")
         if done and proj > args.budget:
             note.append(f"OVER BUDGET: projected ${proj:.0f} > ${args.budget:.0f}")
         if retries >= args.retry_warn:

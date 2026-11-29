@@ -342,13 +342,17 @@ def part_state(run: Path, part: str, arm: str, prices):
     c_init = _usage_cost({"prompt_tokens": sum(t.get("prompt_tokens") or 0 for t in tr),
                           "output_tokens": sum(t.get("output_tokens") or 0 for t in tr)}, prices)
     c_arm = _usage_cost(r, prices)
-    uf = pd / "internal" / "usage.json"
+    uf, qf = pd / "internal" / "usage.json", pd / "questions.json"
     c_q = None
-    if uf.exists() and (pd / "questions.json").exists():
-        u = json.loads(uf.read_text())
-        if "after_questions" in u and "after_init" in u:
-            c_q = _usage_cost({k: u["after_questions"][k] - u["after_init"][k]
-                               for k in ("prompt_tokens", "output_tokens")}, prices)
+    if qf.exists():
+        qu = json.loads(qf.read_text()).get("usage")
+        if qu:
+            c_q = _usage_cost(qu, prices)
+        elif uf.exists():
+            u = json.loads(uf.read_text())
+            if "after_questions" in u and "after_init" in u:
+                c_q = _usage_cost({k: u["after_questions"][k] - u["after_init"][k]
+                                   for k in ("prompt_tokens", "output_tokens")}, prices)
     st.update(status="ok", stop=r.get("stop"), rounds_run=r.get("rounds_run"),
               logged_iou3d=r.get("iou3d"), wall_minutes=(r.get("wall_seconds") or 0) / 60,
               cost_init=c_init, cost_arm=c_arm, cost_questions=c_q)
@@ -601,26 +605,33 @@ def write_readme(args, rows, parts, missing):
 
     # abstain policy (secondary, GT-free): refine only when the measurements look consistent
     L += ["## Abstain policy (secondary)", "",
-          "Keep round 0 instead of the loop's result when the part's measurements fail a GT-free "
-          "check: VGGT flag not `ok`, or an empty visual hull (start box from depth).", "",
-          "| config | n | final | round0 | abstain policy | parts abstained |", "|---|---|---|---|---|---|"]
+          "When a part's measurements fail a GT-free check (VGGT flag not `ok`, or an empty "
+          "visual hull so the start box fell back to depth), fall back instead of keeping the "
+          "loop's final edit — either to `round0` (after the round-0 silhouette fit) or to "
+          "`init` (Gemini one-shot before any camera-dependent fit).", "",
+          "| config | n | final | round0 | init | abstain → round0 | abstain → init | parts abstained |",
+          "|---|---|---|---|---|---|---|---|"]
     for (cfg, st), rs in sorted(by.items()):
         if st != "final" or cfg.startswith("ext/"):
             continue
         r0 = val(cfg, "round0", "iou_aln")
-        pol, n_ab, fin, rr0 = [], 0, [], []
+        ini = val(cfg, "init", "iou_aln")
+        pol_r0, pol_ini, n_ab, fin, rr0, rini = [], [], 0, [], [], []
         for r in rs:
-            if r.get("iou_aln") is None or r0.get(r["part"]) is None:
+            p = r["part"]
+            if r.get("iou_aln") is None or r0.get(p) is None or ini.get(p) is None:
                 continue
-            bad = r["vggt_flag"] != "ok" or r["bbox_source"] == "depth"
-            bad = bad and r["setting"] == "realcad_test50"
+            bad = (r["vggt_flag"] != "ok" or r["bbox_source"] == "depth") \
+                and r["setting"] == "realcad_test50"
             n_ab += bad
-            pol.append(r0[r["part"]] if bad else r["iou_aln"])
+            pol_r0.append(r0[p] if bad else r["iou_aln"])
+            pol_ini.append(ini[p] if bad else r["iou_aln"])
             fin.append(r["iou_aln"])
-            rr0.append(r0[r["part"]])
-        if pol:
-            L.append(f"| {cfg} | {len(pol)} | {np.mean(fin):.3f} | {np.mean(rr0):.3f} | "
-                     f"{np.mean(pol):.3f} | {n_ab} |")
+            rr0.append(r0[p])
+            rini.append(ini[p])
+        if pol_r0:
+            L.append(f"| {cfg} | {len(pol_r0)} | {np.mean(fin):.3f} | {np.mean(rr0):.3f} | "
+                     f"{np.mean(rini):.3f} | {np.mean(pol_r0):.3f} | {np.mean(pol_ini):.3f} | {n_ab} |")
     L.append("")
 
     L += ["## Published numbers on the same dataset (not head-to-head)", "",

@@ -10,7 +10,7 @@
 #   bash run_realcad.sh full         # the 48 eval parts, 2x2: img (geo,vlm) + cam (geo,vlm)
 #   bash run_realcad.sh camvlm       # after main: the missing cell, vlm on the oracle setting
 #                                    # (its own round 0, so not paired by start with rc_cam)
-#   LANES_IMG=8 LANES_CAM=4 bash run_realcad.sh main    # lanes per setting (default 8 / 4)
+#   LANES_IMG=4 LANES_CAM=2 bash run_realcad.sh main    # lanes per setting (default 4 / 2)
 #   DRY=1 bash run_realcad.sh main   # print each lane's command, start nothing
 # Free end-to-end check (no model):
 #   LIMIT=2 EXTRA="--backend echo --rounds 1" PREFIX=smoke- bash run_realcad.sh main
@@ -29,8 +29,9 @@ cd "$(dirname "$0")"
 MODE=${1:-}
 # the method (PLAN.md "Method"): fit every program to the SAM silhouettes, start from the
 # silhouettes' visual hull, keep an edit only if the silhouettes improve, show the agent
-# depth only up to a per-view scale and shift (VGGT depth has no metric scale)
-FLAGS="--mask-fit --bbox-from masks --gate-signal mask --depth-align scale_shift --rounds 6"
+# depth only up to a per-view scale and shift (VGGT depth has no metric scale, so metric
+# depth-based view weights are also off)
+FLAGS="--mask-fit --bbox-from masks --gate-signal mask --depth-align scale_shift --no-weights --rounds 6"
 case "$MODE" in
   pilot)  PARTS=data/realcad/test50_dev.txt;  TAG=rcpilot; RUNS=("img|geo,vlm" "cam|geo,vlm") ;;
   main)   PARTS=data/realcad/test50_eval.txt; TAG=rc;      RUNS=("img|geo,vlm" "cam|geo") ;;
@@ -61,7 +62,7 @@ sys.exit(0 if str(i.get('uses_ground_truth')) == '$want' else 1)" \
   done
   lanes_var="LANES_$(echo "$setting" | tr a-z A-Z)"
   [ "$setting" = camvlm ] && lanes_var=LANES_CAM
-  lanes=${!lanes_var:-$([ "$setting" = img ] && echo 8 || echo 4)}
+  lanes=${!lanes_var:-$([ "$setting" = img ] && echo 4 || echo 2)}
   [ "$MODE" = pilot ] && lanes=${#P[@]}
   [ "$lanes" -gt "${#P[@]}" ] && lanes=${#P[@]}
   name="${PREFIX:-}${TAG}_${setting}"
