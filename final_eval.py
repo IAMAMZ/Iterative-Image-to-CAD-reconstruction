@@ -68,6 +68,17 @@ def target_of(run_dir: Path, part: str) -> Path:
     return t if t.is_absolute() else ROOT / t
 
 
+def relocated(path, run_dir) -> Path:
+    """A path refine.py wrote as absolute (result.json `final_dir`), found under `run_dir`
+    when the run folder has moved since (copied to another machine): re-rooted at its last
+    `parts` component. A path that exists, or is not under parts/, is returned as it is."""
+    p = Path(path)
+    if p.exists() or not p.is_absolute() or "parts" not in p.parts:
+        return p
+    i = len(p.parts) - 1 - p.parts[::-1].index("parts")
+    return Path(run_dir).joinpath(*p.parts[i:])
+
+
 def score(job):
     """One part of one config -> row (runs in a worker process)."""
     import trimesh
@@ -77,6 +88,7 @@ def score(job):
     final = Path(res["final_dir"])
     if not final.is_absolute():
         final = Path(res_path).parent / final
+    final = relocated(final, run_dir)
     tgt = target_of(Path(run_dir), part)
     row = {"config": cfg, "part": part, "run": Path(run_dir).name, "final": final.name,
            "stop": res.get("stop"), "rounds_run": res.get("rounds_run"),
