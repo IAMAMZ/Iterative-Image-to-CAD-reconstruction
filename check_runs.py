@@ -33,6 +33,7 @@ FLAGS = [  # (config key, default, how to write it)
     ("budget_seconds", None, lambda v: ["--budget-seconds", str(v)]),
     ("repairs", 2, lambda v: ["--repairs", str(v)]),
     ("backend", "vertex", lambda v: ["--backend", v]),
+    ("model", None, lambda v: ["--model", v]),      # e.g. a Gemini Pro run must rerun on Pro
     ("think", False, lambda v: ["--think"]),
     ("shadow_judge", False, lambda v: ["--shadow-judge"]),
     ("weights", True, lambda v: ["--no-weights"]),

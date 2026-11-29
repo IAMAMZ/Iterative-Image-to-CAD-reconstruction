@@ -17,14 +17,20 @@ name are merged (a later folder wins for a part).
 Protocols:
   reg  3D IoU / Chamfer in the target frame, as final_eval.py (eval3d.evaluate). For image-only
        (VGGT) targets gt.stl was moved there by a camera-only similarity
-       (realcad_targets.camera_similarity), so this also carries VGGT's camera error.
+       (realcad_targets.camera_similarity), so this also carries VGGT's camera error; where
+       that registration is degenerate (scale <= 0: a mirror image or a point) reg is left
+       out with a note.
   aln  PRIMARY. 3D IoU after a similarity (rotation, translation, one scale) fitted by
-       symmetric ICP from the 24 axis-aligned starts, best by Chamfer. Shape only: photos fix
-       no frame, position or size, and VGGT's cameras are off by > 30 deg in some view on 34
-       of the 50 test50 parts, so the registration above can be far off.
-  cad  cadrille/eval_realcad.py's protocol: both bbox-normalised to the unit cube, best of the
-       24 axis-aligned rotations by Chamfer (8192 points), IoU there; cad_raw = no rotation.
-       The same protocol gave cadrille 12.75 % on test50 (cadrille/results/realcad_test50.md).
+       symmetric ICP from 72 starts (the 24 axis-aligned rotations x 3 turns), best by
+       Chamfer. Shape only: photos fix no frame, position or size, and VGGT's cameras are off
+       by > 30 deg in some view on 34 of the 50 test50 parts, so the registration above can be
+       far off. Starts from the prediction as produced (any frame), never from the
+       registration, so it is the same procedure for our programs and external predictions.
+  cad  cadrille/eval_realcad.py's protocol on the prediction as produced: both bbox-normalised
+       to the unit cube, best of the 24 axis-aligned rotations by Chamfer (8192 points), IoU
+       there; cad_raw = no rotation. The same protocol gave cadrille 12.75 % on test50
+       (cadrille/results/realcad_test50.md). It finds no in-plane turn, so it penalises a
+       frame that is not the CAD frame (the VGGT frame is turned about the table normal).
   orc  OpenRealCAD (Sun et al. 2026, arXiv 2608.30617; github sunyh39/RealCAD,
        evaluation/evaluate_ae_cd.py): the GT scaled about the origin so that max |bbox coord|
        = 0.75 (cad_json bounding_box), 2000 surface points each, CD = mean d^2 (gt->pred) +
@@ -70,14 +76,20 @@ PUBLISHED = [("DeepCAD* (DINOv3 encoder)", 0.293, 15.38), ("Img2CAD†", 0.302, 
              ("CADCrafter† (no DPO)", 0.309, 17.09), ("RealCAD (Sun et al.)", 0.308, 48.72)]
 # comparisons named in PLAN.md: (a, stage, b, stage, label); a family is Holm-corrected
 PRIMARY = [("rc_img/geo", "final", "rc_img/geo", "round0", "H1 loop gain, image-only"),
-           ("rc_img/geo", "final", "rc_img/vlm", "final", "H2 measured gate vs VLM judge, image-only")]
+           ("rc_img/geo", "final", "rc_img/premise", "final",
+            "H2 measured gate vs VLM judge, image-only")]
 SECONDARY = [("rc_img/geo", "final", "rc_img/geo", "init", "loop vs Gemini one-shot, image-only"),
-             ("rc_img/vlm", "final", "rc_img/vlm", "round0", "VLM-judge loop gain, image-only"),
+             ("rc_img/premise", "final", "rc_img/premise", "round0",
+              "VLM-judge loop gain, image-only"),
              ("rc_cam/geo", "final", "rc_img/geo", "final", "H3 oracle vs estimated cameras+depth"),
              ("rc_cam/geo", "final", "rc_cam/geo", "round0", "loop gain, oracle"),
-             ("rc_cam/geo", "final", "rc_cam/vlm", "final", "measured gate vs VLM judge, oracle"),
-             ("rc_cam/geo", "final", "rc_camvlm/vlm", "final",
-              "measured gate vs VLM judge, oracle (vlm run separately: own round 0)")]
+             ("rc_cam/geo", "final", "rc_cam/premise", "final",
+              "measured gate vs VLM judge, oracle"),
+             ("rc_cam/geo", "final", "rc_campremise/premise", "final",
+              "measured gate vs VLM judge, oracle (premise run separately: own round 0)"),
+             ("rc_img/geo", "final", "rc_imgvlm/vlm", "final",
+              "measured gate vs CADCodeVerify-style judge, image-only (own round 0)")]
+ALIGN_TURNS = (0, 30, 60)    # align(): each axis-aligned start also turned by these (deg)
 
 
 # ------------------------------------------------------------------ geometry
@@ -91,6 +103,19 @@ def rotations24():
                 R[r, c] = s
             if np.linalg.det(R) > 0:
                 out.append(R)
+    return out
+
+
+def align_starts():
+    """align()'s 72 starting rotations: each axis-aligned one after a turn of 0, 30 or 60 deg
+    about the prediction's own z. The 24 alone leave up to 45 deg of an arbitrary turn (the
+    VGGT frame is turned about the table normal), and ICP missed some of those."""
+    out = []
+    for R in rotations24():
+        for d in ALIGN_TURNS:
+            a = np.radians(d)
+            Rz = np.array([[np.cos(a), -np.sin(a), 0.0], [np.sin(a), np.cos(a), 0.0], [0, 0, 1]])
+            out.append(R @ Rz)
     return out
 
 
@@ -165,8 +190,8 @@ def icp_similarity(P, G, s, R, t, iters=ICP_ITERS):
 
 
 def align(pred, gt, seed=0):
-    """Similarity placing `pred` on `gt` (both trimesh, any frames): ICP from the 24
-    axis-aligned starts (bbox centres and longest sides matched first), best by Chamfer.
+    """Similarity placing `pred` on `gt` (both trimesh, any frames): ICP from the 72 starts
+    of align_starts() (bbox centres and longest sides matched first), best by Chamfer.
     Works in the GT's bbox-normalised frame. -> (4x4 matrix pred -> gt frame, info)"""
     cg, eg = (gt.bounds[0] + gt.bounds[1]) / 2, float(gt.extents.max())
     cp, ep = (pred.bounds[0] + pred.bounds[1]) / 2, float(pred.extents.max())
@@ -174,7 +199,7 @@ def align(pred, gt, seed=0):
     P = (sample(pred, N_ICP, seed + 1) - cg) / eg
     cpn, s0 = (cp - cg) / eg, eg / ep
     best = None
-    for k, R0 in enumerate(rotations24()):
+    for k, R0 in enumerate(align_starts()):
         r = icp_similarity(P, G, s0, R0, -s0 * R0 @ cpn)
         if r is not None and (best is None or r[3] < best[0][3]):
             best = (r, k)
@@ -196,18 +221,24 @@ def split_dir(target: Path) -> Path:
 
 def to_cad(target: Path):
     """-> function mapping target-frame points to the CAD frame of data/realcad/<split>/meshes
-    (the cad_json units). GT-fit splits: the target is the CAD frame in mm. Image-only (VGGT)
-    splits: the inverse of the camera-only similarity realcad_targets.py used for gt.stl."""
+    (the cad_json units). GT-fit splits: the target is the CAD frame in mm, turned so that the
+    table normal is +Z (info.json frame_rotation, x_target = R x_cad). Image-only (VGGT)
+    splits: the inverse of the camera-only similarity realcad_targets.py used for gt.stl;
+    raises if that similarity is degenerate (scale <= 0: a mirror image, or one camera)."""
     import realcad_targets as rt
     info = json.loads((target / "internal" / "info.json").read_text())
     if info.get("units") == "mm":
-        return lambda p: np.asarray(p, float) / rt.MM_PER_M
+        Rf = np.asarray(info.get("frame_rotation", np.eye(3)), float)
+        return lambda p: (np.asarray(p, float) @ Rf) / rt.MM_PER_M
     al = info.get("gt_alignment") or {}
     ref = json.loads((ROOT / al["from"]).read_text()) if al.get("from") else None
     if ref is None:
         raise ValueError(f"{target.name}: no GT-fit poses to register the VGGT frame")
     pose = json.loads((split_dir(target) / "poses" / f"{target.name}.json").read_text())
     s, R, t, _ = rt.camera_similarity(ref["views"], pose["views"])
+    if not np.isfinite(s) or s <= 0:
+        raise ValueError(f"degenerate camera registration (scale {s:.3g}; one camera, or "
+                         "VGGT cameras that only fit the GT ones mirrored)")
     c, k = np.asarray(ref["centre"], float), float(ref["scale"])
     return lambda p: (((np.asarray(p, float) / rt.VGGT_RADIUS) - t) @ R / s) / k + c
 
@@ -270,29 +301,29 @@ def score_candidate(job):
         closed, gt_closed = bool(pred.is_watertight), bool(g.is_watertight)
         out.update(watertight=closed, gt_watertight=gt_closed)
         zero = (lambda v: None) if not gt_closed else (lambda v: v if closed else 0.0)
-        p_cad = pred                     # what the frame-free protocols start from
         if frame == "target":            # target-frame protocols; their failure (e.g. a
             try:                         # VGGT frame with one camera) leaves the others
                 with np.errstate(all="ignore"):
                     v = to_cad(Path(target))(pred.vertices)
                 if not np.isfinite(v).all():
                     raise ValueError("the camera registration needs 2+ cameras")
-                p_cad = pred.copy()
-                p_cad.vertices = v
-                out["orc_reg"] = orc_cd(g, p_cad, orc_factor(part, split))
+                p_reg = pred.copy()
+                p_reg.vertices = v
+                out["orc_reg"] = orc_cd(g, p_reg, orc_factor(part, split))
                 m = eval3d.evaluate(Path(target), Path(mesh_path).parent)
                 out.update(iou_reg=zero(m.get("iou3d") if m.get("iou3d") is not None else 0.0),
                            chamfer_reg=m.get("chamfer_x1000"))
             except Exception as e:  # noqa: BLE001
-                p_cad = pred
                 out["note"] = f"no target-frame scores ({type(e).__name__}: {str(e)[:100]})"
-        M, info = align(p_cad, g)
-        p_al = p_cad.copy()
+        # the frame-free protocols start from the prediction as produced, never from the
+        # registration above: it can mirror the mesh (scale < 0) and it uses GT-fit cameras
+        M, info = align(pred, g)
+        p_al = pred.copy()
         p_al.apply_transform(M)
         a = iou(g, p_al) if closed and gt_closed else None
         out.update(info, iou_aln=zero(0.0 if a is None else a),
                    orc_aln=orc_cd(g, p_al, orc_factor(part, split)))
-        raw, cad, cd = cadrille_protocol(g, p_cad) if closed and gt_closed else (None, None, None)
+        raw, cad, cd = cadrille_protocol(g, pred) if closed and gt_closed else (None, None, None)
         out.update(iou_cad=zero(0.0 if cad is None else cad),
                    iou_cad_raw=zero(0.0 if raw is None else raw), cd_cad_x1000=cd)
     except Exception as e:  # noqa: BLE001 - one bad part must not stop the evaluation
@@ -321,14 +352,20 @@ def part_state(run: Path, part: str, arm: str, prices):
     pd = run / "parts" / part
     skipped = pd / "internal" / "skipped.json"
     st = {"run": run.name, "dirs": {}, "reason": None}
-    if skipped.exists():
-        return dict(st, status="invalid", reason=json.loads(skipped.read_text())["reason"])
     init_meta = pd / "init" / "internal" / "init.json"
+    # the shared first program is paid for even when the part ends up invalid
+    tr = json.loads(init_meta.read_text()).get("transcript", []) if init_meta.exists() else []
+    c_init = _usage_cost({"prompt_tokens": sum(t.get("prompt_tokens") or 0 for t in tr),
+                          "output_tokens": sum(t.get("output_tokens") or 0 for t in tr)}, prices)
+    no_arm = dict(cost_init=c_init, cost_arm=0.0, cost_questions=0.0)
+    if skipped.exists():
+        return dict(st, status="invalid", reason=json.loads(skipped.read_text())["reason"],
+                    **no_arm)
     init_ok = init_meta.exists() and json.loads(init_meta.read_text()).get("ok")
     res = pd / arm / "result.json"
     if not res.exists():
         if init_meta.exists() and not init_ok:
-            return dict(st, status="invalid", reason="no valid first program")
+            return dict(st, status="invalid", reason="no valid first program", **no_arm)
         return dict(st, status="missing")
     r = json.loads(res.read_text())
     final = Path(r["final_dir"])
@@ -338,9 +375,6 @@ def part_state(run: Path, part: str, arm: str, prices):
     st["dirs"] = {"init": pd / "init", "round0": pd / arm / "init_fit" if fit_kept else pd / "init",
                   "final": final}
     # costs: the arm's own calls + the shared first program (+ the questions, for qa arms)
-    tr = json.loads(init_meta.read_text()).get("transcript", []) if init_meta.exists() else []
-    c_init = _usage_cost({"prompt_tokens": sum(t.get("prompt_tokens") or 0 for t in tr),
-                          "output_tokens": sum(t.get("output_tokens") or 0 for t in tr)}, prices)
     c_arm = _usage_cost(r, prices)
     uf, qf = pd / "internal" / "usage.json", pd / "questions.json"
     c_q = None
@@ -372,11 +406,32 @@ def stage_cost(st, stage, qa_arm):
     return st["cost_init"] + st["cost_arm"] + ((st.get("cost_questions") or 0) if qa_arm else 0)
 
 
-def part_meta(part: str):
-    """GT-free facts about the photos of a part, for strata: VGGT's self-check flag."""
-    q = json.loads((RC / "test50" / "poses" / f"{part}.json").read_text()).get("quality", {})
+SEP_MIN = 25.0    # deg: certificate v2 (data/realcad_input_check.py) wants cameras this far apart
+
+
+def _cam_classes():
+    """part -> camera class (good / aliased / wrong / 1 view) from results/realcad/input_check.csv.
+    Uses the GT-fit cameras: an analysis stratum, never a decision."""
+    f = ROOT / "results" / "realcad" / "input_check.csv"
+    if not f.exists():
+        return {}
+    with open(f) as fh:
+        return {r["part"]: r.get("cam_class") for r in csv.DictReader(fh)}
+
+
+def part_meta(part: str, _cls={}):
+    """Facts about the photos of a part, for strata. GT-free: VGGT's self-check flag and the
+    smallest angle between two of its cameras (min_sep_deg). Analysis only: the camera class."""
+    pose = json.loads((RC / "test50" / "poses" / f"{part}.json").read_text())
+    q = pose.get("quality", {})
     gt95 = {l.strip().split("/")[-1] for l in (RC / "test50_gt95" / "ids.txt").read_text().split()}
-    return {"vggt_flag": q.get("flag"), "gt95": part in gt95}
+    Rs = [np.asarray(v["c2w"], float)[:3, :3] for v in pose["views"].values()]
+    seps = [float(np.degrees(np.arccos(np.clip((np.trace(a.T @ b) - 1) / 2, -1, 1))))
+            for a, b in itertools.combinations(Rs, 2)]
+    if not _cls:
+        _cls.update(_cam_classes() or {"": None})
+    return {"vggt_flag": q.get("flag"), "gt95": part in gt95,
+            "min_sep_deg": round(min(seps), 1) if seps else None, "cam_class": _cls.get(part)}
 
 
 # ------------------------------------------------------------------ statistics
@@ -470,10 +525,11 @@ def main():
                             if bbox.exists() else None, **part_meta(part)}
                 for stage in STAGES:
                     row = dict(base_row, stage=stage)
+                    if st["status"] in ("ok", "invalid"):   # an invalid part still cost its call
+                        row["cost_usd"] = stage_cost(st, stage, arm in QA_ARMS)
                     if st["status"] == "ok":
                         row.update({k: st.get(k) for k in ("stop", "rounds_run", "wall_minutes",
                                                             "logged_iou3d")})
-                        row["cost_usd"] = stage_cost(st, stage, arm in QA_ARMS)
                         d = st["dirs"][stage]
                         key = str(d / "solid.stl")
                         jobs[key] = (str(target), key, part, str(split_dir(target)), "target")
@@ -505,7 +561,8 @@ def main():
     cols = ["config", "setting", "stage", "part", "run", "arm", "status", "reason", "iou_aln",
             "iou_reg", "iou_cad", "iou_cad_raw", "orc_aln", "orc_reg", "chamfer_reg",
             "cd_cad_x1000", "aln_scale", "aln_start", "watertight", "gt_watertight",
-            "logged_iou3d", "vggt_flag", "gt95", "bbox_source", "stop", "rounds_run",
+            "logged_iou3d", "vggt_flag", "gt95", "min_sep_deg", "cam_class", "bbox_source",
+            "stop", "rounds_run",
             "wall_minutes", "cost_usd", "note"]
     with open(args.out / "realcad_eval.csv", "w", newline="") as f:
         w = csv.DictWriter(f, cols, extrasaction="ignore")
@@ -532,7 +589,7 @@ def write_readme(args, rows, parts, missing):
               "| method | stage | n | IoU aln mean [95% CI] | median | IoU reg | IoU cad | "
               "orc mCD aln | orc mCD reg | IR % | open | $/part | min/part |",
               "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
-        if cad_pub:
+        if cad_pub and s == "realcad_test50":     # photos only: it has no oracle-camera row
             v = [x[0] for x in cad_pub.values()]
             L.append(f"| cadrille (photos, one-shot; cadrille/results) | – | {len(v)} | – | – | – | "
                      f"{np.mean(v):.3f} | – | – | 0 | – | – | – |")
@@ -583,7 +640,10 @@ def write_readme(args, rows, parts, missing):
     L += ["## Strata (final, IoU aln mean)", "",
           "VGGT flag: its own photo-only self-check (`data/realcad/test50/poses`). Start box: "
           "`hull` = the silhouettes' visual hull; `depth` = fallback when the hull was empty "
-          "(cameras and masks contradict each other) or had < 2 views.", "",
+          "(cameras and masks contradict each other) or had < 2 views. Camera separation: the "
+          "smallest angle between two VGGT cameras (GT-free; the photos were taken from "
+          "different sides). Camera class: `data/realcad_input_check.py` (uses the GT-fit "
+          "cameras, analysis only).", "",
           "| config | stratum | n | IoU aln | round0 | Δ (final − round0) |", "|---|---|---|---|---|---|"]
     for (cfg, st), rs in sorted(by.items()):
         if st != "final" or cfg.startswith("ext/"):
@@ -594,6 +654,9 @@ def write_readme(args, rows, parts, missing):
             groups[f"VGGT {r['vggt_flag']}"].append(r)
             groups[f"start box {r['bbox_source']}"].append(r)
             groups["gt95 subset" if r["gt95"] else "outside gt95"].append(r)
+            groups[f"cameras {'≥' if (r.get('min_sep_deg') or 0) >= SEP_MIN else '<'} "
+                   f"{SEP_MIN:g} deg apart"].append(r)
+            groups[f"camera class {r.get('cam_class')} (uses GT)"].append(r)
         for g, grs in sorted(groups.items()):
             a = [r["iou_aln"] for r in grs if r.get("iou_aln") is not None]
             b = [r0[r["part"]] for r in grs if r0.get(r["part"]) is not None]
@@ -605,33 +668,39 @@ def write_readme(args, rows, parts, missing):
 
     # abstain policy (secondary, GT-free): refine only when the measurements look consistent
     L += ["## Abstain policy (secondary)", "",
-          "When a part's measurements fail a GT-free check (VGGT flag not `ok`, or an empty "
-          "visual hull so the start box fell back to depth), fall back instead of keeping the "
+          "When a part's measurements fail a GT-free check, fall back instead of keeping the "
           "loop's final edit — either to `round0` (after the round-0 silhouette fit) or to "
-          "`init` (Gemini one-shot before any camera-dependent fit).", "",
-          "| config | n | final | round0 | init | abstain → round0 | abstain → init | parts abstained |",
-          "|---|---|---|---|---|---|---|---|"]
+          "`init` (Gemini one-shot before any camera-dependent fit). Certificate v1 "
+          "(pre-registered): VGGT flag `ok` and a non-empty visual hull (start box from the "
+          f"hull). v2 (added before any evaluation run, see Deviations): v1 and every two VGGT "
+          f"cameras at least {SEP_MIN:g} deg apart.", "",
+          "| config | certificate | n | final | round0 | init | abstain → round0 | "
+          "abstain → init | parts abstained |", "|---|---|---|---|---|---|---|---|---|"]
     for (cfg, st), rs in sorted(by.items()):
         if st != "final" or cfg.startswith("ext/"):
             continue
         r0 = val(cfg, "round0", "iou_aln")
         ini = val(cfg, "init", "iou_aln")
-        pol_r0, pol_ini, n_ab, fin, rr0, rini = [], [], 0, [], [], []
-        for r in rs:
-            p = r["part"]
-            if r.get("iou_aln") is None or r0.get(p) is None or ini.get(p) is None:
-                continue
-            bad = (r["vggt_flag"] != "ok" or r["bbox_source"] == "depth") \
-                and r["setting"] == "realcad_test50"
-            n_ab += bad
-            pol_r0.append(r0[p] if bad else r["iou_aln"])
-            pol_ini.append(ini[p] if bad else r["iou_aln"])
-            fin.append(r["iou_aln"])
-            rr0.append(r0[p])
-            rini.append(ini[p])
-        if pol_r0:
-            L.append(f"| {cfg} | {len(pol_r0)} | {np.mean(fin):.3f} | {np.mean(rr0):.3f} | "
-                     f"{np.mean(rini):.3f} | {np.mean(pol_r0):.3f} | {np.mean(pol_ini):.3f} | {n_ab} |")
+        for cert in ("v1", "v2"):
+            pol_r0, pol_ini, n_ab, fin, rr0, rini = [], [], 0, [], [], []
+            for r in rs:
+                p = r["part"]
+                if r.get("iou_aln") is None or r0.get(p) is None or ini.get(p) is None:
+                    continue
+                bad = r["vggt_flag"] != "ok" or r["bbox_source"] == "depth"
+                if cert == "v2":
+                    bad = bad or (r.get("min_sep_deg") or 0) < SEP_MIN
+                bad = bad and r["setting"] == "realcad_test50"
+                n_ab += bad
+                pol_r0.append(r0[p] if bad else r["iou_aln"])
+                pol_ini.append(ini[p] if bad else r["iou_aln"])
+                fin.append(r["iou_aln"])
+                rr0.append(r0[p])
+                rini.append(ini[p])
+            if pol_r0:
+                L.append(f"| {cfg} | {cert} | {len(pol_r0)} | {np.mean(fin):.3f} | "
+                         f"{np.mean(rr0):.3f} | {np.mean(rini):.3f} | {np.mean(pol_r0):.3f} | "
+                         f"{np.mean(pol_ini):.3f} | {n_ab} |")
     L.append("")
 
     L += ["## Published numbers on the same dataset (not head-to-head)", "",

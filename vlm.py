@@ -397,7 +397,8 @@ def _reason_text(e):
     g = e.get("gain")
     if out == "tentative":
         what = f"view {e['worst_view']} lost {-e['worst_view_drop']:.3f} IoU" \
-            if why == "view_drop" else f"geometric score {g:+.4f}"
+            if why == "view_drop" else f"geometric score {g:+.4f}" if g is not None \
+            else "the reviewer did not prefer it"
         return (f"{head} — compared with the last committed program (round "
                 f"{e.get('anchor_round')}): {what}, so it was not committed but became a "
                 "tentative branch")
@@ -415,6 +416,8 @@ def _reason_text(e):
     if why == "judge":
         return f"{head} — the visual reviewer preferred the previous version: {e.get('judge')}"
     if why == "gate_off":
+        if "geo_keep" not in e:                   # an arm that never sees the geometric check
+            return f"{head} (every edit is kept in this run)"
         verdict = "would have kept it" if e.get("geo_keep") else "would have rejected it"
         return f"{head} (every edit is kept in this run) — the geometric check {verdict}; " \
                f"score change {g:+.4f}"
@@ -505,8 +508,17 @@ def repair_prompt(error):
             "corrected program in one ```python block.")
 
 
+# renders: the synthetic targets' 4 cameras, word for word as in Runs A and B; photos: RealCAD
+# targets, which can have fewer views
+JUDGE_SEEN = {"renders": "rendered by the same 4 cameras",
+              "photos": "rendered from the same camera viewpoint(s)"}
+ANSWER_REMEMBER = {
+    "renders": "Remember that the 4 images are all of the same object from different angles.",
+    "photos": "When multiple views are shown, remember that they are all of the same object "
+              "from different angles."}
+
 VLM_JUDGE = """Image 1 is the TARGET part. Image 2 is reconstruction A. Image 3 is \
-reconstruction B. All three are rendered from the same camera viewpoint(s).
+reconstruction B. All three are {seen}.
 {views}
 
 Which reconstruction matches the TARGET's shape more closely (overall form, size, \
@@ -543,8 +555,7 @@ Examples for other parts:
 ANSWER_PROMPT = ANSWER_MARK + """ shown in the picture.
 {views}
 
-When multiple views are shown, remember that they are all of the same object from \
-different angles. The answer \
+{remember} The answer \
 to each question must be one of "Yes", "No" or "Unclear". Answer "Unclear" when you are \
 unsure or the pictures do not show enough. Give reasoning for every answer, in this format:
 

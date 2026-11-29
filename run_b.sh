@@ -6,6 +6,13 @@
 #   bash run_b.sh              # the 6 required configs, 3 lanes
 #   LANES=2 bash run_b.sh      # gentler on the machine and on Vertex
 #   bash run_b.sh secondary    # no_detail, no_kernel, signed_resid
+#   bash run_b.sh c            # Run C baselines, paired with abl_main_s1 (SEED=1, this Mac):
+#                              #   premise     = the same loop judged by the VLM (no residuals)
+#                              #   self_refine = Flash looping on its own: no gate, no residuals,
+#                              #                 no kernel notes, no attempt memory (E1b)
+#   SEED=0 bash run_b.sh c     # on the machine that ran abl_main (seed 0) instead
+#   PRO_MODEL=<vertex id> VERTEX_PRICE_INPUT_PER_M=<$> VERTEX_PRICE_OUTPUT_PER_M=<$> \
+#     bash run_b.sh pro        # E2a: Gemini Pro one-shot from the 4 views (--rounds 0)
 #   DRY=1 bash run_b.sh        # print each lane's commands (targets left out), start nothing
 #
 # Staged (recommended): every config on 6 parts first (one per stratum), check cost and
@@ -54,7 +61,14 @@ case "${1:-required}" in
       "no_detail|${INIT[*]} --arm geo --no-detail"
       "no_kernel|${INIT[*]} --arm geo --no-kernel"
       "signed_resid|${INIT[*]} --arm geo --residual-view signed") ;;
-  *) echo "usage: bash run_b.sh [required|secondary]"; exit 1 ;;
+  c) CONFIGS=(
+      "premise_s${SEED:-1}|${INIT[*]} --arm premise --seed ${SEED:-1}"
+      "self_refine_s${SEED:-1}|${INIT[*]} --arm premise --gate off --no-kernel --feedback none --seed ${SEED:-1}") ;;
+  pro) : "${PRO_MODEL:?set PRO_MODEL to the Vertex Gemini Pro id}"
+       : "${VERTEX_PRICE_INPUT_PER_M:?set the Pro input price (USD per M tokens)}"
+       : "${VERTEX_PRICE_OUTPUT_PER_M:?set the Pro output price (USD per M tokens)}"
+       CONFIGS=("oneshot_pro|--arm geo --rounds 0 --model $PRO_MODEL") ;;
+  *) echo "usage: bash run_b.sh [required|secondary|c|pro]"; exit 1 ;;
 esac
 LANES=${LANES:-3}
 mkdir -p logs
@@ -65,7 +79,7 @@ for ((lane = 0; lane < LANES; lane++)); do
     id=${CONFIGS[$i]%%|*}; flags=${CONFIGS[$i]#*|}
     name="${PREFIX:-}abl_$id${SUFFIX:-}"
     cmds+="echo \"=== $name start \$(date)\"; "
-    cmds+="uv run python refine.py ${T[*]} $flags --rounds 6 ${EXTRA:-} --name $name; "
+    cmds+="uv run python refine.py ${T[*]} --rounds 6 $flags ${EXTRA:-} --name $name; "
     cmds+="echo \"=== $name end \$(date)\"; "
   done
   [ -z "$cmds" ] && continue

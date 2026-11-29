@@ -85,10 +85,68 @@ def test_gt_scores_perfect_against_itself(tmp_path, split):
     out = re_.score_candidate((str(t), str(tmp_path / "solid.stl"), "00017363",
                                str(re_.split_dir(t)), "target"))
     assert "note" not in out, out.get("note")
-    assert out["iou_reg"] > 0.99 and out["iou_aln"] > 0.98 and out["iou_cad"] > 0.98
+    assert out["iou_reg"] > 0.99 and out["iou_aln"] > 0.98
+    # cadrille's protocol searches only axis-aligned rotations: it recovers the oracle frame
+    # (the CAD frame up to a quarter turn) but not the VGGT frame's turn about the table normal
+    if split == "realcad_test50_gt":
+        assert out["iou_cad"] > 0.98
     # the protocol's own noise floor: two independent 2000-point samples of one surface
     # (~6e-4 here; published methods score ~0.3 on real photos)
     assert out["orc_reg"] < 1.5e-3 and out["orc_aln"] < 1.5e-3
+
+
+@needs_targets
+def test_frame_free_scores_ignore_a_mirrored_registration(tmp_path):
+    """00026341's VGGT cameras fit the GT-fit ones only mirrored (camera_similarity scale < 0).
+    reg must then be left out, and aln / cad must not go through that registration: the GT,
+    turned and scaled arbitrarily, still scores as the GT."""
+    import trimesh
+    t = TGT / "realcad_test50" / "00026341"
+    g = re_.gt_cad("00026341", re_.split_dir(t))
+    T = np.eye(4)
+    a = np.radians(37.0)
+    T[:3, :3] = 41.0 * np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
+    T[:3, 3] = [3.0, -2.0, 7.0]
+    m = g.copy()
+    m.apply_transform(T)
+    m.export(tmp_path / "solid.stl")
+    out = re_.score_candidate((str(t), str(tmp_path / "solid.stl"), "00026341",
+                               str(re_.split_dir(t)), "target"))
+    assert "degenerate camera registration" in (out.get("note") or ""), out
+    assert out.get("iou_reg") is None and out.get("orc_reg") is None
+    assert out["iou_aln"] > 0.95, out
+    free = re_.score_candidate((None, str(tmp_path / "solid.stl"), "00026341",
+                                str(re_.split_dir(t)), "free"))
+    assert free["iou_aln"] == pytest.approx(out["iou_aln"]) and free["iou_cad"] == out["iou_cad"]
+
+
+@needs_targets
+def test_oracle_frame_has_the_table_under_the_part():
+    """Every GT-fit target is turned so the table normal is +Z, as the prompts say, and uses
+    the same photos as its image-only target."""
+    import json
+    for d in sorted((TGT / "realcad_test50_gt").iterdir()):
+        info = json.loads((d / "internal" / "info.json").read_text())
+        rig = json.loads((d / "internal" / "rig.json").read_text())
+        assert all(np.asarray(c["pose_c2w"])[2, 3] > 0 for c in rig["cameras"]), d.name
+        img = json.loads((TGT / "realcad_test50" / d.name / "internal" / "info.json").read_text())
+        assert info["views"] == img["views"], d.name
+
+
+def test_align_recovers_an_arbitrary_turn():
+    """aln is frame-free: a part turned 40 deg about z (between the 24 axis-aligned starts,
+    where ICP from those alone stuck) and scaled is put back on itself."""
+    import trimesh
+    g = trimesh.creation.box((3.0, 1.0, 0.4))
+    g = g.union(trimesh.creation.box((0.6, 0.6, 1.2)).apply_translation((1.0, 0.0, 0.4)))
+    m = g.copy()
+    a = np.radians(40.0)
+    T = np.eye(4)
+    T[:3, :3] = 2.5 * np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
+    m.apply_transform(T)
+    M, _ = re_.align(m, g)
+    m.apply_transform(M)
+    assert re_.iou(g, m) > 0.95
 
 
 @needs_targets
@@ -192,7 +250,7 @@ def test_questions_usage_cached_and_abstain_columns(tmp_path):
     md = (args.out / "README.md").read_text()
     assert "abstain → round0" in md and "abstain → init" in md
     # final=(0.60+0.10)/2=0.350, abstain->round0=(0.60+0.20)/2=0.400, abstain->init=(0.60+0.50)/2=0.550
-    assert "| rc_img/geo | 2 | 0.350 | 0.300 | 0.400 | 0.400 | 0.550 | 1 |" in md
+    assert "| rc_img/geo | v1 | 2 | 0.350 | 0.300 | 0.400 | 0.400 | 0.550 | 1 |" in md
 
 
 def test_detail_strip_all_zero_weights_falls_back(tmp_path):
