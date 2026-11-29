@@ -217,7 +217,8 @@ def check(args) -> tuple[list[str], dict]:
                    f"{proj:7.2f}  {'; '.join(note)}")
         status[base] = {"state": state, "over": bool(done and proj > args.budget),
                         "retries": retries >= args.retry_warn, "done": len(done),
-                        "proj": proj, "missing": len(skipped) + len(crashed)}
+                        "proj": proj, "missing": len(skipped) + len(crashed),
+                        "spent": spent, "per_part": per_part}
         total_spent += spent
         total_proj += proj if done else spent
         missing = skipped + crashed + ([] if running else absent)
