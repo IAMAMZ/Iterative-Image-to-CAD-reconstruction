@@ -60,3 +60,14 @@ def test_hull_bbox_bounds_the_part(boxes):
     assert np.all(size >= np.array([40, 20, 10]) * 0.97)          # contains the part
     assert np.all(size[:2] <= np.array([40, 20]) * 1.2)            # tight across
     assert ((lo + hi) / 2)[:2] == pytest.approx([0, 0], abs=1.0)
+
+
+def test_fit_keeps_the_thickness(boxes):
+    """Seen from 45 deg above, 'thicker and lower' barely changes the silhouettes. With the
+    candidate rasterised straight at the fit resolution, or a scale+centre search, the 10-unit
+    plate came out 5-13 % too thick; the face search on matched silhouettes keeps it."""
+    tmp, rig, norm = boxes
+    f = mask_fit.fit(tmp / "target", tmp / "cand")
+    assert f["scale"][2] == pytest.approx(1.0, abs=0.03)
+    assert f["move"][2] == pytest.approx(0.0, abs=0.3)
+    assert f["iou_after"] > 0.985
