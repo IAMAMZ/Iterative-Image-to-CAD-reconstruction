@@ -38,7 +38,8 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent
 PART_RE = re.compile(r"^\d{4}-\d{2}-\d{2}_(?P<base>.+?)(?:_part(?P<n>\d+))?$")
 B_CONFIGS = {"abl_main_s1", "abl_gemini", "abl_one_view", "abl_no_gate", "abl_patience1",
-             "abl_patience2", "abl_no_detail", "abl_no_kernel", "abl_signed_resid"}
+             "abl_patience2", "abl_no_detail", "abl_no_kernel", "abl_signed_resid",
+             "abl_premise_s1", "abl_self_refine_s1"}   # Run C (E1, E1b): seed 1, this machine
 TIE = 0.005          # |dIoU| below this is a tie
 METRICS = ("iou3d", "chamfer_x1000", "iou3d_cad", "cd_cad", "hausdorff", "f1")
 
