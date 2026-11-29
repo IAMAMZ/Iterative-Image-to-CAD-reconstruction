@@ -66,6 +66,8 @@ from eval3d import evaluate, properties
 from geo_check import (SIGNALS, edit_delta, geo_accept, geo_score, residual_table, restrict,
                        weighted_means)
 import layout
+import compare as compare_mod
+import mask_fit
 import progress
 import report
 import sandbox
@@ -337,7 +339,7 @@ def initial(agent, target_dir, out, lo, hi, center, target_img):
     meta = d / layout.INTERNAL / "init.json"
     if layout.info(d).exists() and meta.exists():
         return json.loads(meta.read_text())["ok"]
-    status, attempts, tr, _ = agent.write_program(vlm.initial_prompt(lo, hi, agent.view_desc), [target_img], d,
+    status, attempts, tr, _ = agent.write_program(vlm.initial_prompt(lo, hi, agent.view_desc, getattr(agent, "bbox_source", None)), [target_img], d,
                                                   target_dir, center)
     meta.parent.mkdir(parents=True, exist_ok=True)
     meta.write_text(json.dumps({"ok": status == "ok", "attempts": attempts,
@@ -425,12 +427,40 @@ class Branch:
         return "rejected"
 
 
+def mask_fit_step(target_dir, cur, fit_dir, center, w, views, sig, note, sandboxed=False,
+                  bounds=mask_fit.SCALE_BOUNDS):
+    """--mask-fit: scale (per axis) and move the current program to best match the target's
+    silhouettes (mask_fit.py), rebuild it and keep it if the geometric check passes.
+    -> (fitted state or None, centre to build at from now on, log dict)"""
+    f = mask_fit.fit(target_dir, cur["dir"], views=views, weights=w, bounds=bounds)
+    d = {k: f[k] for k in ("scale", "move", "iou_before", "iou_after", "evals")}
+    d["before"] = {"w_iou": cur["w_iou"], "geo_score": cur["geo_score"],
+                   "iou3d": cur["e3d"].get("iou3d")}
+    if f["iou_after"] <= f["iou_before"] + 1e-3:
+        d.update(kept=False, reason="no silhouette gain")
+        return None, center, d
+    new_center = np.asarray(center, float) + np.asarray(f["move"])
+    src = mask_fit.apply_scale(cur["src"], f["scale"], note)
+    err = build(src, fit_dir, target_dir, new_center, sandboxed)
+    if err:
+        d.update(kept=False, reason=f"build failed: {err[-300:]}")
+        return None, center, d
+    new = score(target_dir, fit_dir, w, views, sig)
+    keep, geo_d = geo_accept(cur["report"], new["report"], w, signal=sig)
+    d.update(kept=bool(keep), reason=None if keep else geo_d["reason"],
+             after={"w_iou": new["w_iou"], "geo_score": new["geo_score"],
+                    "iou3d": new["e3d"].get("iou3d")}, size=[round(x, 2) for x in new["size"]])
+    return (new if keep else None), (new_center if keep else center), d
+
+
 def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_img, weights,
                 questions, seed, views=None):
     """views: the cameras the checker and the agent use (None = all; `--views worst` passes
     the one view picked from the round-0 program)."""
     spec = ARMS[arm]
     sig = opts.geo_signal
+    # what the keep decision uses (--gate-signal); the agent's evidence still follows `sig`
+    gsig = sig if opts.gate_signal == "same" else opts.gate_signal
     gate = opts.gate == "on"
     # edit feedback (docs/FEEDBACK_PLAN.md): what each arm may be told about its own edits
     fb = opts.feedback
@@ -459,11 +489,29 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
                                              "stop")), flush=True)
 
     w = weights if opts.weights and views is None else None   # one view: nothing to cross-check
-    cur = score(target_dir, part_out / "init", w, views, sig)
+    cur = score(target_dir, part_out / "init", w, views, gsig)
+    bbox_source = "hull" if opts.bbox_from == "masks" else None
+    fit0 = None
+    if opts.mask_fit:          # the start, scaled and moved to the silhouettes (row 0 = after)
+        fitted, center, fit0 = mask_fit_step(target_dir, cur, run_dir / "init_fit", center, w,
+                                             views, gsig, "after round 0 (the first program)",
+                                             agent.sandboxed,
+                                             # the hull box can be 30x too thick (plates seen
+                                             # from above), and the agent may not keep to it
+                                             (0.02, 1.6) if opts.bbox_from == "masks"
+                                             else mask_fit.SCALE_BOUNDS)
+        if fitted is not None:
+            cur = fitted
+            lo, hi = np.array(fitted["info"]["bbox_min"]), np.array(fitted["info"]["bbox_max"])
+            bbox_source = "mask_fit"
+        print(f"  [{arm}] mask fit after round 0: scale {fit0['scale']}, silhouette IoU "
+              f"{fit0['iou_before']:.3f} -> {fit0['iou_after']:.3f}, "
+              f"{'kept' if fit0['kept'] else 'not kept: ' + str(fit0['reason'])}", flush=True)
     log({"round": 0, "status": "ok", "accepted": True, "views": views or list(layout.grid_views(target_dir)),
          "mean_iou": cur["report"]["mean_iou"],
          "w_iou": cur["w_iou"], "depth_mae": cur["report"]["mean_depth_mae"],
-         "geo_score": cur["geo_score"], **cur["e3d"]})
+         "geo_score": cur["geo_score"], **cur["e3d"],
+         **({"mask_fit": fit0} if fit0 else {})})
     best_geo, best_any = cur, cur          # GT-free and oracle choice of the best state
     br = Branch(opts.patience if gate else 0, cur)   # cur is always br.head
     stop = None
@@ -480,6 +528,7 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
         row = {"round": r}
         new = None
         qa = None
+        fit_used, cand_center = False, center     # --mask-fit: this round's candidate
 
         # --- visual verification of the current state (question arms)
         if spec["qa"] and questions:
@@ -509,7 +558,8 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
                 labels = None if sig == "depth" else [
                     f"{v}  IoU {cur['report']['views'][v]['iou']:.3f}" for v in gviews]
                 images.append(diff_grid(cur["dir"], "_depth_signed", labels, views))
-                kinds.append("signed")
+                kinds.append({"shift": "signed_shift", "scale_shift": "signed_scale_shift"}.get(
+                    opts.depth_align, "signed"))
             elif opts.residual_images:            # only the grids of the active signal
                 if sig in ("both", "mask"):
                     labels = [f"{v}  IoU {cur['report']['views'][v]['iou']:.3f}" for v in gviews]
@@ -558,7 +608,7 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
             gsolver=gsolver_table(target_dir, cur["dir"]) if spec["gsolver"] else None,
             residual_images=kinds, views=views,
             detail_kind=DETAIL_LABEL[zoom] if detail else "residual", feedback=fb_text,
-            branch=branch, view_desc=agent.view_desc)
+            branch=branch, view_desc=agent.view_desc, bbox_source=bbox_source)
         status, n_tries, tr, (tag, why) = agent.write_program(
             msg, images, rd, target_dir, center, allow_no_change=True, tried=tried)
         row.update(status=status, attempts=n_tries, repairs_used=n_tries - 1,
@@ -572,9 +622,19 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
             stop = "no_change"
             row.update(accepted=False, verdict=None, stop=stop)
         elif status == "ok":
-            new = score(target_dir, rd, w, views, sig)
+            new = score(target_dir, rd, w, views, gsig)
+            if opts.mask_fit:      # fit the candidate first: the check judges its shape
+                fitted, cand_center, fd = mask_fit_step(
+                    target_dir, new, rd / "mask_fit", center, w, views, gsig,
+                    f"round {r}, before the check", agent.sandboxed)
+                row["mask_fit"] = fd
+                print(f"  [{arm}] mask fit of round {r}'s edit: scale {fd['scale']}, silhouette "
+                      f"IoU {fd['iou_before']:.3f} -> {fd['iou_after']:.3f}, "
+                      f"{'used' if fd['kept'] else 'not used: ' + str(fd['reason'])}", flush=True)
+                if fitted is not None:
+                    new, fit_used = fitted, True
             base, base_round = br.anchor, br.anchor_round   # = cur unless on a branch
-            geo_keep, geo_d = geo_accept(base["report"], new["report"], w, signal=sig)
+            geo_keep, geo_d = geo_accept(base["report"], new["report"], w, signal=gsig)
             a, b = base["e3d"].get("iou3d"), new["e3d"].get("iou3d")
             judge_d = None
             mode = spec["accept"]
@@ -582,7 +642,8 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
             need_judge = opts.shadow_judge or (gate and (
                 mode == "judge" or (mode == "hybrid" and (geo_keep or geo_d["inconclusive"]))))
             if need_judge:
-                _, judge_d = agent.judge(target_img, cur_img, render_grid(rd, views=views), rng)
+                _, judge_d = agent.judge(target_img, cur_img, render_grid(new["dir"], views=views),
+                                         rng)
             if mode == "judge":
                 keep = judge_d["keep"]
             elif mode == "geo":
@@ -612,6 +673,8 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
             reverted = br.on_branch and normalize_program(new["src"]) == \
                 normalize_program(base["src"])
             outcome = br.step(r, new, keep, reverted)
+            if outcome == "committed":
+                center = cand_center              # the kept program's fitted placement
             if br.k:
                 row.update(patience_outcome=outcome, anchor_round=base_round,
                            branch_depth=br.steps, reverted=reverted)
@@ -625,9 +688,10 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
                          **{k: geo_d[k] for k in ("gain", "worst_view", "worst_view_drop",
                                                   "min_gain", "max_view_drop")}}
                 if fb_geo:
-                    entry["delta"] = edit_delta(base["report"], new["report"], w, sig)
+                    entry["delta"] = edit_delta(base["report"], new["report"], w, gsig)
                 if fb == "image" and fb_geo and sig != "depth" and not keep:
-                    write_effect_images(target_dir, base["dir"], rd, rd / layout.DIFF, views)
+                    write_effect_images(target_dir, base["dir"], new["dir"], rd / layout.DIFF,
+                                        views)
             row.update(accepted=keep, verdict=verdict_of(a, b),
                        geo_decision=geo_keep, geo_gain=geo_d["gain"],
                        geo_inconclusive=geo_d["inconclusive"],
@@ -658,7 +722,7 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
                  "no_change": "no-change", "repeat_blocked": "repeat-blocked"}[status]
         rd = _label_round(rd, label)
         if new is not None:               # cur / best_* may point at this round's state
-            new["dir"] = rd
+            new["dir"] = rd / "mask_fit" if fit_used else rd
         if fb != "none":                  # update the attempt log and the round history
             hist = f"round {r}: " + {"kept": "kept", "rejected": "rejected",
                                      "failed": "did not build",
@@ -688,6 +752,10 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
                 else:
                     attempts.append(entry)
             history.append(hist)
+        if fit_used and outcome == "committed" and fb != "none":
+            history.append(f"round {r}'s edit was fitted to the silhouettes before the check "
+                           f"(scale X, Y, Z = {row['mask_fit']['scale']}; see the mask-fit block "
+                           "at the end of the program)")
         row["dir"] = rd.name
         log(row)
         if stop:
@@ -731,7 +799,14 @@ def _link_dir(target: Path, link: Path):
 def _label_round(rd: Path, label: str) -> Path:
     """round_02 -> round_02_kept / _rejected / _failed / _no-change / _stopped."""
     dest = rd.with_name(f"{rd.name}_{label}")
-    rd.rename(dest)
+    for attempt in range(20):             # Windows: a scanner may briefly hold a new file open
+        try:
+            rd.rename(dest)
+            return dest
+        except PermissionError:
+            if attempt == 19:
+                raise
+            time.sleep(0.5)
     return dest
 
 
@@ -806,6 +881,25 @@ def main(argv=None):
                          "error| grids (default); signed = one grid with the outline and the "
                          "SIGNED depth error (which way each surface is off). Only changes what "
                          "the agent sees; the keep decision is the same")
+    ap.add_argument("--mask-fit", action="store_true",
+                    help="scale (per axis) and move the first program and every edit to best "
+                         "match the target's silhouettes (mask_fit.py) before the geometric "
+                         "check judges it, so the check compares shapes, not sizes; the round-0 "
+                         "fit also replaces the depth-measured size the agent is told")
+    ap.add_argument("--bbox-from", default="depth", choices=["depth", "masks"],
+                    help="the starting size and centre: depth = back-projected target depth "
+                         "(needs its absolute distance right); masks = the silhouettes' visual "
+                         "hull (no depth; an outer bound, best with --mask-fit)")
+    ap.add_argument("--gate-signal", default="same", choices=["same", "mask"],
+                    help="what the keep decision (and the --mask-fit check) uses: same = "
+                         "--geo-signal; mask = silhouettes only, while the agent still sees the "
+                         "depth evidence of --geo-signal")
+    ap.add_argument("--depth-align", default="none", choices=["none", "shift", "scale_shift"],
+                    help="shift = compare RELATIVE depth: per view, remove the median depth "
+                         "difference before the depth error (keep decision and images). For "
+                         "targets whose depth is predicted (e.g. MapAnything), right in shape "
+                         "but off in distance; scale_shift = also a per-view depth scale, for "
+                         "predicted depth whose relief is stretched too")
     ap.add_argument("--views", default="all", choices=["all", "worst"],
                     help="worst: use only the view where the round-0 program is most wrong, for "
                          "the agent's images and table and for the check (weights off)")
@@ -843,6 +937,11 @@ def main(argv=None):
     if args.residual_view == "signed" and args.geo_signal == "mask":
         ap.error("--residual-view signed shows the depth error; it needs --geo-signal both or "
                  "depth")
+    if args.mask_fit and args.patience:
+        ap.error("--mask-fit needs --patience 0 (a fitted edit moves the build centre)")
+    if args.depth_align != "none" and args.geo_signal == "mask":
+        ap.error("--depth-align changes the depth error; it needs --geo-signal both or depth")
+    compare_mod.DEPTH_ALIGN = args.depth_align
     if args.patience < 0:
         ap.error("--patience must be >= 0")
     if args.patience and (args.gate == "off" or any(ARMS[a]["accept"] not in ("geo", "oracle")
@@ -877,7 +976,8 @@ def main(argv=None):
             part_out = args.out / "parts" / target.name
             (part_out / layout.INTERNAL).mkdir(parents=True, exist_ok=True)
             rig = load_rig_for(target)        # photo targets bring their own cameras
-            lo, hi = measure_bbox(target, rig)
+            lo, hi = (mask_fit.hull_bbox(target, rig) if args.bbox_from == "masks"
+                      else measure_bbox(target, rig))
             center = (lo + hi) / 2
             target_img = render_grid(target)
             weights = view_weights(target, rig)
@@ -885,6 +985,7 @@ def main(argv=None):
                 json.dumps(weights, indent=2))
             agent = Agent(args.model, args.think, args.repairs, args.backend, args.sandbox,
                           json.loads(layout.info(target).read_text()).get("view_desc"))
+            agent.bbox_source = "hull" if args.bbox_from == "masks" else None
             print(f"{target.name}: measured bbox {np.round(hi - lo, 1).tolist()} units",
                   flush=True)
             try:
