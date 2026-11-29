@@ -12,7 +12,9 @@
 #                              #                 no kernel notes, no attempt memory (E1b)
 #   SEED=0 bash run_b.sh c     # on the machine that ran abl_main (seed 0) instead
 #   PRO_MODEL=<vertex id> VERTEX_PRICE_INPUT_PER_M=<$> VERTEX_PRICE_OUTPUT_PER_M=<$> \
-#     bash run_b.sh pro        # E2a: Gemini Pro one-shot from the 4 views (--rounds 0)
+#     bash run_b.sh pro        # E2a: the stronger model one-shot from the 4 views (--rounds 0)
+#                              # + E3: the same model in our harness (as abl_main, seed 0)
+# Unattended: start budget_guard.py next to it (stops a config that overspends).
 #   DRY=1 bash run_b.sh        # print each lane's commands (targets left out), start nothing
 #
 # Staged (recommended): every config on 6 parts first (one per stratum), check cost and
@@ -67,7 +69,8 @@ case "${1:-required}" in
   pro) : "${PRO_MODEL:?set PRO_MODEL to the Vertex Gemini Pro id}"
        : "${VERTEX_PRICE_INPUT_PER_M:?set the Pro input price (USD per M tokens)}"
        : "${VERTEX_PRICE_OUTPUT_PER_M:?set the Pro output price (USD per M tokens)}"
-       CONFIGS=("oneshot_pro|--arm geo --rounds 0 --model $PRO_MODEL") ;;
+       CONFIGS=("oneshot_pro|--arm geo --rounds 0 --model $PRO_MODEL"
+                "pro_geo|${INIT[*]} --arm geo --model $PRO_MODEL") ;;
   *) echo "usage: bash run_b.sh [required|secondary|c|pro]"; exit 1 ;;
 esac
 LANES=${LANES:-3}
