@@ -193,6 +193,12 @@ def test_part_state_reads_refine_markers(tmp_path):
         (pd / "geo" / "log.jsonl").write_text(json.dumps({"round": 0, "mask_fit": {"kept": kept}}) + "\n")
         st = re_.part_state(run, "p1", "geo", None)
         assert st["status"] == "ok" and st["dirs"]["round0"] == want
+    # refine.py stores final_dir as an absolute path: a run folder unpacked on another
+    # machine still finds it under itself, nested (mask_fit) or outside the arm (init)
+    for rel in ("geo/round_02_kept/mask_fit", "init"):
+        (pd / "geo" / "result.json").write_text(json.dumps(
+            {"final_dir": f"/elsewhere/runs/2026-11-29_x/parts/p1/{rel}"}))
+        assert re_.part_state(run, "p1", "geo", None)["dirs"]["final"] == pd / rel
 
 
 def test_stage_cost():

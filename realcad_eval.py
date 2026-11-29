@@ -60,6 +60,8 @@ from pathlib import Path
 
 import numpy as np
 
+import final_eval
+
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "data"))
 RC = ROOT / "data" / "realcad"
@@ -505,6 +507,7 @@ def part_state(run: Path, part: str, arm: str, prices):
     r = json.loads(res.read_text())
     final = Path(r["final_dir"])
     final = final if final.is_absolute() else res.parent / final
+    final = final_eval.relocated(final, run)     # the run folder may have moved
     first = json.loads((pd / arm / "log.jsonl").read_text().splitlines()[0])
     fit_kept = bool((first.get("mask_fit") or {}).get("kept"))
     st["dirs"] = {"init": pd / "init", "round0": pd / arm / "init_fit" if fit_kept else pd / "init",
