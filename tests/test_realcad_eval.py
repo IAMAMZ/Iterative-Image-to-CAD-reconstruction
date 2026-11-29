@@ -329,3 +329,68 @@ def test_check_runs_multilane_and_realcad_flags(tmp_path, monkeypatch):
     assert status["rc_img"]["done"] == 1
     assert status["rc_img"]["missing"] == 1        # only p3 crashed; p2 and p4 are active
     assert "working on 2 parts" in "\n".join(lines)
+
+
+# --repair (PLAN.md Deviation 7): meshes open only in how they were stored
+def _export(wp, d):
+    """A program's solid as generate_solid writes it: solid.step and solid.stl."""
+    import cadquery as cq
+    d.mkdir(parents=True, exist_ok=True)
+    cq.exporters.export(wp, str(d / "solid.step"))
+    cq.exporters.export(wp, str(d / "solid.stl"))
+    return trimesh.load(d / "solid.stl", force="mesh")
+
+
+def _rounded_cube():                      # rc_cam 00014960's first program
+    import cadquery as cq
+    return cq.Workplane("XY").box(78, 78, 78).edges().fillet(2.0).rotate((0, 0, 0), (0, 0, 1), 45)
+
+
+def _touching_rim():                      # rc_cam 00052829's judge final, before its mask fit
+    import cadquery as cq
+    pts = [(-100.0, 45.0), (-55.0, 0.0), (45.0, 0.0), (100.0, 20.0), (100.0, 45.0)]
+    body = cq.Workplane("YZ", origin=(-17.5, 0, 0)).polyline(pts).close().extrude(35.0)
+    # the pocket floor (z 42.5) meets the slanted back face exactly (y -97.5): zero thickness
+    return body.cut(cq.Workplane("XY", origin=(0, 0, 42.5)).rect(30.0, 195.0).extrude(3.5))
+
+
+@pytest.mark.parametrize("program,defect", [(_rounded_cube, "zero-area"),
+                                            (_touching_rim, "own copy of an edge")],
+                         ids=["zero-area triangles", "solid touching itself"])
+def test_repair_closes_export_defects_without_moving_the_surface(tmp_path, program, defect):
+    """CadQuery's export of these valid solids is not watertight, so rule (a) scores them 0;
+    the repair makes them watertight with the same surface and volume."""
+    wp = program()
+    m = _export(wp, tmp_path)
+    assert not m.is_watertight
+    fixed, note = re_.repaired(m, tmp_path / "solid.step")
+    assert fixed is not None and defect in note, note
+    assert fixed.is_watertight and fixed.is_volume and re_.manifold_ok(fixed)
+    assert np.isclose(fixed.area, m.area, rtol=1e-12) and np.isclose(fixed.volume, m.volume, rtol=1e-12)
+    assert abs(fixed.volume / wp.val().Volume() - 1) < 1e-4
+
+
+def test_repair_leaves_a_real_hole_open(tmp_path):
+    import cadquery as cq
+    _export(cq.Workplane("XY").box(2, 3, 4), tmp_path)
+    m = trimesh.creation.box((2.0, 3.0, 4.0))
+    holed = trimesh.Trimesh(m.vertices, m.faces[1:], process=False)   # one triangle missing
+    fixed, why = re_.repaired(holed, tmp_path / "solid.step")
+    assert fixed is None and "open, not only in storage" in why       # 0.75 x the volume
+    assert re_.repair_mesh(holed)[0] is None                          # no pairing closes it
+    assert re_.repaired(holed, None)[0] is None                       # no CAD solid: keeps 0
+
+
+@needs_targets
+def test_score_candidate_repairs_only_with_the_flag(tmp_path):
+    t = TGT / "realcad_test50_gt" / "00017363"
+    _export(_rounded_cube(), tmp_path)
+    job = (str(t), str(tmp_path / "solid.stl"), "00017363", str(re_.split_dir(t)), "target")
+    pre = re_.score_candidate(job)                                    # rule (a): open -> 0
+    assert "note" not in pre, pre.get("note")
+    assert pre["watertight"] is False and pre["iou_aln"] == 0.0 and pre["iou_reg"] == 0.0
+    assert "repaired" not in pre
+    rep = re_.score_candidate(job + (True,))
+    assert rep["watertight"] is False and rep["repaired"] and "zero-area" in rep["repair"]
+    assert rep["iou_aln"] > 0 and rep["iou_cad"] > 0
+    assert rep["orc_aln"] == pytest.approx(pre["orc_aln"], rel=0.05)  # same surface
