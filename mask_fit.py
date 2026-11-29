@@ -30,6 +30,8 @@ from rig import cam_K, load_rig_for, render_rig
 
 FIT_RES = 128            # longest side of the low-res silhouettes the search renders
 SCALE_BOUNDS = (0.6, 1.6)
+SUPERSAMPLE = 2          # candidate rendered at 2 x FIT_RES, then box-filtered like the target
+RESTARTS = 2             # Nelder-Mead restarts from the best point
 BEGIN = "# --- mask fit (refine.py --mask-fit)"
 END = "# --- end mask fit"
 
@@ -57,71 +59,101 @@ def _down(mask: np.ndarray, w: int, h: int) -> np.ndarray:
 
 
 def fit(target_dir: Path, cand_dir: Path, views=None, res=FIT_RES, bounds=SCALE_BOUNDS,
-        weights=None) -> dict:
+        weights=None, supersample=SUPERSAMPLE) -> dict:
     """-> {"scale": [sx, sy, sz], "move": [dx, dy, dz] (target units), "centre": bbox centre
-    before, "iou_before", "iou_after" (low-res mean silhouette IoU), "evals"}"""
+    before, "iou_before", "iou_after" (low-res mean silhouette IoU), "evals"}
+
+    The target masks are box-filtered down to `res`; the candidate is rendered at
+    `supersample` x `res` and box-filtered the same way, so the two silhouettes are made alike
+    (a candidate rasterised straight at `res` is biased at the edges, and on a 40 x 20 x 10
+    plate that bias alone fitted the thickness 5 % too large). The search moves each face of
+    the candidate's bounding box (6 numbers) rather than a scale and a centre per axis: seen
+    from above, "thicker and lower" is one face moving, which a scale+centre simplex only
+    finds along a narrow valley (it stopped at 13 % too thick on the same plate)."""
     info = json.loads(layout.info(target_dir).read_text())
     norm = info["normalization"]
     ncen, nsc = np.asarray(norm["center"], float), float(norm["scale"])
     rig = load_rig_for(target_dir)
     lr, _ = low_res_rig(rig, res)
+    sr, _ = low_res_rig(rig, res * supersample)
     names = [c["name"] for c in lr["cameras"]]
     tviews, _ = load_views(target_dir)
     names = [n for n in names if n in tviews and (views is None or n in views)]
     lr["cameras"] = [c for c in lr["cameras"] if c["name"] in names]
+    sr["cameras"] = [c for c in sr["cameras"] if c["name"] in names]
     tm = {n: _down(tviews[n][0], lr["width"], lr["height"]) for n in names}
     w = np.array([1.0 if not weights else float(weights.get(n, 1.0)) for n in names])
+    if not np.isfinite(w).all() or w.sum() <= 0:   # no trusted view: plain mean, as the gate
+        w = np.ones(len(names))                    # does (geo_check.weighted_means)
     w = w / w.sum()
 
     mesh = trimesh.load(cand_dir / "solid.stl", force="mesh")
     V0 = np.asarray(mesh.vertices, float)
-    c = (V0.min(0) + V0.max(0)) / 2
+    lo0, hi0 = V0.min(0), V0.max(0)
+    c = (lo0 + hi0) / 2
+    span = float(np.max(hi0 - lo0))
+    ext = np.maximum(hi0 - lo0, 1e-6 * span)      # a flat solid keeps a usable extent
     lo_s, hi_s = np.log(bounds[0]), np.log(bounds[1])
-    span = float(np.max(V0.max(0) - V0.min(0)))
     evals = [0]
 
-    with CQRenderer(lr["width"], lr["height"]) as r:
-        def iou_of(p):
-            s = np.exp(np.clip(p[:3], lo_s, hi_s))
-            v = (V0 - c) * s + c + p[3:] * span
+    def placement(q):
+        """q = moves of the box's low (q[:3]) and high (q[3:]) faces, in units of span ->
+        (per-axis scale about c, new bbox centre)."""
+        lo, hi = lo0 + q[:3] * span, hi0 + q[3:] * span
+        return (hi - lo) / ext, (lo + hi) / 2
+
+    with CQRenderer(sr["width"], sr["height"]) as r:
+        def iou_of(s, centre):
+            v = (V0 - c) * s + centre
             m = trimesh.Trimesh((v - ncen) * nsc, mesh.faces, process=False)
-            out = render_rig(r, m, lr)
+            out = render_rig(r, m, sr)
             ious = []
             for n in names:
-                a, b = tm[n], out[n][2]
+                a = tm[n]
+                b = out[n][2] if supersample == 1 else _down(out[n][2], lr["width"], lr["height"])
                 u = (a | b).sum()
                 ious.append((a & b).sum() / u if u else 1.0)
             evals[0] += 1
             return float(np.dot(w, ious))
 
-        def loss(p):                      # stay inside the scale bounds
-            pen = np.sum(np.clip(p[:3] - hi_s, 0, None) + np.clip(lo_s - p[:3], 0, None))
-            return -iou_of(p) + 10 * pen
+        def loss(q):                      # stay inside the scale bounds (and never invert)
+            s, centre = placement(q)
+            if np.any(s <= 0):
+                return 10.0 + float(np.sum(np.clip(-s, 0, None)))
+            ls = np.log(s)
+            pen = np.sum(np.clip(ls - hi_s, 0, None) + np.clip(lo_s - ls, 0, None))
+            return -iou_of(np.exp(np.clip(ls, lo_s, hi_s)), centre) + 10 * pen
 
-        before = iou_of(np.zeros(6))
+        before = iou_of(np.ones(3), c)
         # 0) coarse search over one overall scale (a program built several times too big or
         #    too small covers the whole image or nothing, where the local search is blind)
-        grid = np.log(np.geomspace(max(bounds[0], 0.02), min(bounds[1], 2.0), 30))
-        coarse = {g: iou_of(np.r_[g, g, g, 0, 0, 0]) for g in np.r_[grid, 0.0]}
+        grid = np.geomspace(max(bounds[0], 0.02), min(bounds[1], 2.0), 30)
+        coarse = {g: iou_of(np.full(3, g), c) for g in np.r_[grid, 1.0]}
         g0 = max(coarse, key=coarse.get)
-        q0 = np.r_[g0, 0, 0, 0]
-        # 1) one scale + move, 2) per-axis scale + move from there
-        u = minimize(lambda q: loss(np.r_[q[0], q[0], q[0], q[1:]]), q0,
-                     method="Nelder-Mead",
-                     options={"xatol": 2e-3, "fatol": 1e-4, "maxfev": 250,
-                              "initial_simplex": np.vstack([q0, q0 + np.diag([0.15, 0.08, 0.08, 0.08])])})
-        p0 = np.r_[u.x[0], u.x[0], u.x[0], u.x[1:]]
-        full = minimize(loss, p0, method="Nelder-Mead",
-                        options={"xatol": 2e-3, "fatol": 1e-4, "maxfev": 500,
-                                 "initial_simplex": np.vstack([p0, p0 + np.diag([0.1] * 3 + [0.04] * 3)])})
-        best = full.x if -full.fun >= -u.fun else p0
-        after = iou_of(best)
-    s = np.exp(np.clip(best[:3], lo_s, hi_s))
+        q0 = np.r_[-(g0 - 1) * ext / 2, (g0 - 1) * ext / 2] / span   # g0 about the centre
+        # 1) all six faces from there, 2) restarts from the best point (the simplex shrinks
+        #    early on these piecewise-flat IoU surfaces)
+        u = minimize(loss, q0, method="Nelder-Mead",
+                     options={"xatol": 1e-3, "fatol": 1e-5, "maxfev": 600,
+                              "initial_simplex": np.vstack([q0, q0 + np.diag([0.04] * 6)])})
+        best, fbest = u.x, u.fun
+        for _ in range(RESTARTS):
+            rr = minimize(loss, best, method="Nelder-Mead",
+                          options={"xatol": 1e-3, "fatol": 1e-5, "maxfev": 300,
+                                   "initial_simplex": np.vstack([best, best + np.diag([0.015] * 6)])})
+            if rr.fun >= fbest - 1e-5:
+                break
+            best, fbest = rr.x, rr.fun
+        s, centre = placement(best)
+        if fbest > -before:               # never return something worse than no fit
+            s, centre = np.ones(3), c
+        s = np.exp(np.clip(np.log(s), lo_s, hi_s))
+        after = iou_of(s, centre)
     return {"scale": [round(float(x), 4) for x in s],
-            "move": [round(float(x), 3) for x in best[3:] * span],
+            "move": [round(float(x), 3) for x in centre - c],
             "centre": [round(float(x), 3) for x in c],
             "iou_before": round(before, 4), "iou_after": round(after, 4), "evals": evals[0],
-            "fit_res": [lr["width"], lr["height"]]}
+            "fit_res": [lr["width"], lr["height"]], "supersample": supersample}
 
 
 def hull_bbox(target_dir: Path, rig: dict | None = None, n=128, extent=1.6):
