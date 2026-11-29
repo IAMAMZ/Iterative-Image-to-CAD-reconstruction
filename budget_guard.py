@@ -6,6 +6,8 @@ own prices) and stops a config's refine.py processes when
   - the config has spent more than --cap USD, or
   - after --min-parts finished parts, its mean $/part is above --max-per-part
     (the pilot rule "stop and re-plan above 1.5x the estimate", automated), or
+  - --max-crashed of its parts have crashed (a systematic bug would otherwise spend a
+    part's calls on every remaining part before anyone looks), or
   - all matched configs together have spent more than --total-cap USD (stops them all).
 A stopped config's folders stay as they are; check_runs.py prints the rerun command.
 
@@ -36,6 +38,9 @@ def decide(status: dict, args, stopped=()) -> dict:
               and s["per_part"] > args.max_per_part):
             out[b] = (f"${s['per_part']:.2f}/part over {s['done']} finished parts "
                       f"> ${args.max_per_part:.2f}")
+        elif (getattr(args, "max_crashed", None) is not None
+              and s.get("crashed", 0) >= args.max_crashed):
+            out[b] = f"{s['crashed']} parts crashed (limit {args.max_crashed})"
     return out
 
 
@@ -53,6 +58,7 @@ def main(argv=None):
     ap.add_argument("--total-cap", type=float, default=None, help="USD over all matched configs")
     ap.add_argument("--max-per-part", type=float, default=None, help="USD per finished part")
     ap.add_argument("--min-parts", type=int, default=3)
+    ap.add_argument("--max-crashed", type=int, default=None, help="crashed parts per config")
     ap.add_argument("--every", type=float, default=300, help="seconds between checks")
     ap.add_argument("--hours", type=float, default=24, help="give up watching after this")
     ap.add_argument("--stale", type=float, default=15.0, help="as check_runs.py")
