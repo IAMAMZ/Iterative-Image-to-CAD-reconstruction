@@ -1,0 +1,656 @@
+"""Score RealCAD runs: one row per config (run name / arm), part and stage, under four protocols.
+
+    uv run python realcad_eval.py                                   # runs/*_rc_*, 48 eval parts
+    uv run python realcad_eval.py --glob 'runs/*_rcpilot_*' --parts data/realcad/test50_dev.txt
+    uv run python realcad_eval.py --external cadrille=DIR           # DIR/<part>.stl, any frame
+
+Plan and pre-registered comparisons: results/realcad/PLAN.md. Reads files only; never calls a
+model; nothing here reaches the loop.
+
+Stages (refine.py run folders whose targets are data/generated/targets/realcad_*):
+  init    the first program: Gemini one-shot from the photos (shared by all arms of a run)
+  round0  the state the loop starts from: init after the round-0 --mask-fit, if that was kept
+  final   the last kept program (result.json final_dir)
+A config is <run name without date and _partN>/<arm>, e.g. rc_img/geo; _partN folders of one
+name are merged (a later folder wins for a part).
+
+Protocols:
+  reg  3D IoU / Chamfer in the target frame, as final_eval.py (eval3d.evaluate). For image-only
+       (VGGT) targets gt.stl was moved there by a camera-only similarity
+       (realcad_targets.camera_similarity), so this also carries VGGT's camera error.
+  aln  PRIMARY. 3D IoU after a similarity (rotation, translation, one scale) fitted by
+       symmetric ICP from the 24 axis-aligned starts, best by Chamfer. Shape only: photos fix
+       no frame, position or size, and VGGT's cameras are off by > 30 deg in some view on 34
+       of the 50 test50 parts, so the registration above can be far off.
+  cad  cadrille/eval_realcad.py's protocol: both bbox-normalised to the unit cube, best of the
+       24 axis-aligned rotations by Chamfer (8192 points), IoU there; cad_raw = no rotation.
+       The same protocol gave cadrille 12.75 % on test50 (cadrille/results/realcad_test50.md).
+  orc  OpenRealCAD (Sun et al. 2026, arXiv 2608.30617; github sunyh39/RealCAD,
+       evaluation/evaluate_ae_cd.py): the GT scaled about the origin so that max |bbox coord|
+       = 0.75 (cad_json bounding_box), 2000 surface points each, CD = mean d^2 (gt->pred) +
+       mean d^2 (pred->gt), no multiplier, median over valid parts; a prediction beyond
+       |coord| 2 is rescaled into it, as theirs. orc_reg: placed in the CAD frame by the
+       registration; orc_aln: by the aln similarity. IR = share of parts with no program.
+IoU rule (a), as final_eval.py: an open (non-watertight) solid scores IoU 0 in every protocol
+(its distances are still reported); a part with no program (refine.py wrote skipped.json, or
+the first program never built) scores IoU 0 and counts in IR; a part with no result yet is
+"missing" and left out with a warning (rerun it).
+"""
+import argparse
+import csv
+import itertools
+import json
+import re
+import sys
+from collections import defaultdict
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT / "data"))
+RC = ROOT / "data" / "realcad"
+PART_RE = re.compile(r"^\d{4}-\d{2}-\d{2}_(?P<base>.+?)(?:_part(?P<n>\d+))?$")
+TIE = 0.005                  # |dIoU| <= TIE is a tie (final_eval.py)
+N_ORC = 2000                 # OpenRealCAD: points per shape
+ORC_NORM = 0.75              # OpenRealCAD / DeepCAD NORM_FACTOR
+ORC_SEEDS = 5                # CD averaged over this many samplings (theirs: one)
+N_CAD = 8192                 # cadrille protocol: points per shape
+N_ICP = 2000                 # points per shape for the alignment
+ICP_ITERS = 40
+STAGES = ("init", "round0", "final")
+QA_ARMS = {"vlm", "hybrid", "gsolver"}   # arms that ask the shared verification questions
+                                        # (refine.ARMS[...]["qa"]; checked in the tests)
+SETTINGS = {"realcad_test50": "image-only (VGGT cameras + depth, SAM masks)",
+            "realcad_test50_gt": "oracle (GT-fit cameras + GT depth, SAM masks)"}
+# OpenRealCAD Table 3, "Real-Domain Test" (their 30 % test split of the same 392 printed parts;
+# every method there was trained on DeepCAD renders + the other 70 % of the real photos)
+PUBLISHED = [("DeepCAD* (DINOv3 encoder)", 0.293, 15.38), ("Img2CAD†", 0.302, 30.77),
+             ("CADCrafter† (no DPO)", 0.309, 17.09), ("RealCAD (Sun et al.)", 0.308, 48.72)]
+# comparisons named in PLAN.md: (a, stage, b, stage, label); a family is Holm-corrected
+PRIMARY = [("rc_img/geo", "final", "rc_img/geo", "round0", "H1 loop gain, image-only"),
+           ("rc_img/geo", "final", "rc_img/vlm", "final", "H2 measured gate vs VLM judge, image-only")]
+SECONDARY = [("rc_img/geo", "final", "rc_img/geo", "init", "loop vs Gemini one-shot, image-only"),
+             ("rc_img/vlm", "final", "rc_img/vlm", "round0", "VLM-judge loop gain, image-only"),
+             ("rc_cam/geo", "final", "rc_img/geo", "final", "H3 oracle vs estimated cameras+depth"),
+             ("rc_cam/geo", "final", "rc_cam/geo", "round0", "loop gain, oracle"),
+             ("rc_cam/geo", "final", "rc_cam/vlm", "final", "measured gate vs VLM judge, oracle"),
+             ("rc_cam/geo", "final", "rc_camvlm/vlm", "final",
+              "measured gate vs VLM judge, oracle (vlm run separately: own round 0)")]
+
+
+# ------------------------------------------------------------------ geometry
+def rotations24():
+    """The 24 proper axis-aligned rotations (cadrille/eval_realcad.rotations24, same order)."""
+    out = []
+    for perm in itertools.permutations(range(3)):
+        for signs in itertools.product((1, -1), repeat=3):
+            R = np.zeros((3, 3))
+            for r, (c, s) in enumerate(zip(perm, signs)):
+                R[r, c] = s
+            if np.linalg.det(R) > 0:
+                out.append(R)
+    return out
+
+
+def unit(m):
+    """cadrille's normalisation: bbox centre to 0.5, longest side 1 (eval_realcad.unit)."""
+    m = m.copy()
+    m.apply_translation(-(m.bounds[0] + m.bounds[1]) / 2)
+    m.apply_scale(1.0 / m.extents.max())
+    m.apply_translation([0.5, 0.5, 0.5])
+    return m
+
+
+def sample(mesh, n, seed):
+    import trimesh
+    return np.asarray(trimesh.sample.sample_surface(mesh, n, seed=seed)[0], float)
+
+
+def chamfer_sq(a, b):
+    """mean d^2 (a->b) + mean d^2 (b->a): cadrille's and OpenRealCAD's Chamfer."""
+    from scipy.spatial import cKDTree
+    d1, _ = cKDTree(b).query(a)
+    d2, _ = cKDTree(a).query(b)
+    return float(np.mean(d1 ** 2) + np.mean(d2 ** 2))
+
+
+def iou(a, b):
+    """Volume IoU by mesh booleans (eval3d.mesh_overlap); None if the boolean fails."""
+    import eval3d
+    ov = eval3d.mesh_overlap(a, b)
+    if ov is None:
+        return None
+    inter, va, vb = ov
+    return inter / (va + vb - inter) if va + vb - inter > 0 else None
+
+
+def umeyama(src, dst):
+    """(s, R, t) minimising sum |s R src + t - dst|^2 (Umeyama 1991), proper rotation."""
+    ms, md = src.mean(0), dst.mean(0)
+    xs, xd = src - ms, dst - md
+    U, D, Vt = np.linalg.svd(xd.T @ xs / len(src))
+    S = np.eye(3)
+    S[2, 2] = np.sign(np.linalg.det(U @ Vt)) or 1.0
+    R = U @ S @ Vt
+    var = (xs ** 2).sum() / len(src)
+    s = float(np.trace(np.diag(D) @ S) / var) if var > 0 else 1.0
+    return s, R, md - s * R @ ms
+
+
+def icp_similarity(P, G, s, R, t, iters=ICP_ITERS):
+    """Symmetric point-to-point ICP with one scale: every pred point to its nearest GT point
+    AND every GT point to its nearest pred point, so shrinking onto a part of the GT costs as
+    much as missing it. -> (s, R, t, Chamfer) at the best iterate."""
+    from scipy.spatial import cKDTree
+    tg = cKDTree(G)
+    best = None
+    for _ in range(iters):
+        with np.errstate(all="ignore"):        # macOS BLAS flags spurious matmul warnings
+            Q = s * P @ R.T + t
+        if not np.isfinite(Q).all():
+            break
+        d1, j = tg.query(Q)
+        d2, i = cKDTree(Q).query(G)
+        cd = float(np.mean(d1 ** 2) + np.mean(d2 ** 2))
+        if best is not None and cd >= best[3] - 1e-9:
+            break
+        best = (s, R, t, cd)
+        with np.errstate(all="ignore"):
+            s, R, t = umeyama(np.vstack([P, P[i]]), np.vstack([G[j], G]))
+        if not (np.isfinite(s) and s > 0 and np.isfinite(R).all() and np.isfinite(t).all()):
+            break
+    return best
+
+
+def align(pred, gt, seed=0):
+    """Similarity placing `pred` on `gt` (both trimesh, any frames): ICP from the 24
+    axis-aligned starts (bbox centres and longest sides matched first), best by Chamfer.
+    Works in the GT's bbox-normalised frame. -> (4x4 matrix pred -> gt frame, info)"""
+    cg, eg = (gt.bounds[0] + gt.bounds[1]) / 2, float(gt.extents.max())
+    cp, ep = (pred.bounds[0] + pred.bounds[1]) / 2, float(pred.extents.max())
+    G = (sample(gt, N_ICP, seed) - cg) / eg
+    P = (sample(pred, N_ICP, seed + 1) - cg) / eg
+    cpn, s0 = (cp - cg) / eg, eg / ep
+    best = None
+    for k, R0 in enumerate(rotations24()):
+        r = icp_similarity(P, G, s0, R0, -s0 * R0 @ cpn)
+        if r is not None and (best is None or r[3] < best[0][3]):
+            best = (r, k)
+    if best is None:
+        raise ValueError("alignment failed (non-finite geometry)")
+    (s, R, t, cd), k = best
+    # x_gt = eg * (s R (x - cg) / eg + t) + cg  ->  a 4x4 similarity in the GT's frame
+    M = np.eye(4)
+    M[:3, :3] = s * R
+    M[:3, 3] = eg * t + cg - s * R @ cg
+    return M, {"aln_scale": s, "aln_start": k, "aln_cd_norm": cd}
+
+
+# ------------------------------------------------------------------ frames
+def split_dir(target: Path) -> Path:
+    info = json.loads((target / "internal" / "info.json").read_text())
+    return RC / info["source"].split("/", 1)[1]        # "realcad/test50" -> data/realcad/test50
+
+
+def to_cad(target: Path):
+    """-> function mapping target-frame points to the CAD frame of data/realcad/<split>/meshes
+    (the cad_json units). GT-fit splits: the target is the CAD frame in mm. Image-only (VGGT)
+    splits: the inverse of the camera-only similarity realcad_targets.py used for gt.stl."""
+    import realcad_targets as rt
+    info = json.loads((target / "internal" / "info.json").read_text())
+    if info.get("units") == "mm":
+        return lambda p: np.asarray(p, float) / rt.MM_PER_M
+    al = info.get("gt_alignment") or {}
+    ref = json.loads((ROOT / al["from"]).read_text()) if al.get("from") else None
+    if ref is None:
+        raise ValueError(f"{target.name}: no GT-fit poses to register the VGGT frame")
+    pose = json.loads((split_dir(target) / "poses" / f"{target.name}.json").read_text())
+    s, R, t, _ = rt.camera_similarity(ref["views"], pose["views"])
+    c, k = np.asarray(ref["centre"], float), float(ref["scale"])
+    return lambda p: (((np.asarray(p, float) / rt.VGGT_RADIUS) - t) @ R / s) / k + c
+
+
+def gt_cad(part: str, split: Path):
+    import trimesh
+    return trimesh.load(split / "meshes" / f"{part}.stl", force="mesh")
+
+
+def orc_factor(part: str, split: Path) -> float:
+    """OpenRealCAD's GT scale: NORM_FACTOR / max |cad_json bbox coord| (about the origin)."""
+    rel = next(l.strip() for l in (split / "ids.txt").read_text().split() if l.strip().endswith(part))
+    bb = json.loads((RC / "cad_json" / f"{rel}.json").read_text())["properties"]["bounding_box"]
+    box = np.array([[bb["max_point"][a] for a in "xyz"], [bb["min_point"][a] for a in "xyz"]])
+    return ORC_NORM / float(np.abs(box).max())
+
+
+def orc_cd(gt, pred, f):
+    """OpenRealCAD Chamfer of two CAD-frame meshes, mean over ORC_SEEDS samplings."""
+    out = []
+    for seed in range(ORC_SEEDS):
+        a = sample(gt, N_ORC, 100 + seed) * f
+        b = sample(pred, N_ORC, 200 + seed) * f
+        if np.abs(b).max() > 2:                 # their normalize_pc for out-of-bound output
+            b = b / np.abs(b).max()
+        out.append(chamfer_sq(a, b))
+    return float(np.mean(out))
+
+
+def cadrille_protocol(gt, pred):
+    """eval_realcad._worker: (IoU raw, IoU aligned, Chamfer x1000 aligned)."""
+    g, pm = unit(gt), unit(pred)
+    raw = iou(g, pm)
+    best = None
+    for R in rotations24():
+        T = np.eye(4)
+        T[:3, :3] = R
+        c = pm.copy()
+        c.apply_transform(T)
+        c = unit(c)
+        cd = chamfer_sq(sample(g, N_CAD, 7), sample(c, N_CAD, 8))
+        if best is None or cd < best[0]:
+            best = (cd, c)
+    return raw, iou(g, best[1]), best[0] * 1000
+
+
+# ------------------------------------------------------------------ scoring one candidate
+def score_candidate(job):
+    """job = (target dir or None, candidate mesh path, part, split dir, frame) -> metrics.
+    frame "target": the mesh is in the target frame (refine.py output); "free": unknown
+    frame (an external prediction): only the frame-free protocols apply."""
+    import trimesh
+    import eval3d
+    target, mesh_path, part, split, frame = job
+    split = Path(split)
+    out = {}
+    try:
+        pred = trimesh.load(mesh_path, force="mesh")
+        g = gt_cad(part, split)
+        closed, gt_closed = bool(pred.is_watertight), bool(g.is_watertight)
+        out.update(watertight=closed, gt_watertight=gt_closed)
+        zero = (lambda v: None) if not gt_closed else (lambda v: v if closed else 0.0)
+        p_cad = pred                     # what the frame-free protocols start from
+        if frame == "target":            # target-frame protocols; their failure (e.g. a
+            try:                         # VGGT frame with one camera) leaves the others
+                with np.errstate(all="ignore"):
+                    v = to_cad(Path(target))(pred.vertices)
+                if not np.isfinite(v).all():
+                    raise ValueError("the camera registration needs 2+ cameras")
+                p_cad = pred.copy()
+                p_cad.vertices = v
+                out["orc_reg"] = orc_cd(g, p_cad, orc_factor(part, split))
+                m = eval3d.evaluate(Path(target), Path(mesh_path).parent)
+                out.update(iou_reg=zero(m.get("iou3d") if m.get("iou3d") is not None else 0.0),
+                           chamfer_reg=m.get("chamfer_x1000"))
+            except Exception as e:  # noqa: BLE001
+                p_cad = pred
+                out["note"] = f"no target-frame scores ({type(e).__name__}: {str(e)[:100]})"
+        M, info = align(p_cad, g)
+        p_al = p_cad.copy()
+        p_al.apply_transform(M)
+        a = iou(g, p_al) if closed and gt_closed else None
+        out.update(info, iou_aln=zero(0.0 if a is None else a),
+                   orc_aln=orc_cd(g, p_al, orc_factor(part, split)))
+        raw, cad, cd = cadrille_protocol(g, p_cad) if closed and gt_closed else (None, None, None)
+        out.update(iou_cad=zero(0.0 if cad is None else cad),
+                   iou_cad_raw=zero(0.0 if raw is None else raw), cd_cad_x1000=cd)
+    except Exception as e:  # noqa: BLE001 - one bad part must not stop the evaluation
+        out["note"] = f"score failed: {type(e).__name__}: {str(e)[:160]}"
+    return out
+
+
+# ------------------------------------------------------------------ run discovery
+def run_configs(glob: str):
+    """{run base name: [run dirs, oldest first]} (_partN merged into their base)."""
+    out = defaultdict(list)
+    for d in sorted(ROOT.glob(glob)):
+        m = PART_RE.match(d.name)
+        if d.is_dir() and m and (d / "config.json").exists():
+            out[m["base"]].append(d)
+    return dict(out)
+
+
+def _usage_cost(u, prices):
+    import vertex_ai
+    return vertex_ai.cost_usd(u.get("prompt_tokens"), u.get("output_tokens"), prices)
+
+
+def part_state(run: Path, part: str, arm: str, prices):
+    """-> dict(status ok|invalid|missing, reason, dirs {stage: candidate dir}, costs)."""
+    pd = run / "parts" / part
+    skipped = pd / "internal" / "skipped.json"
+    st = {"run": run.name, "dirs": {}, "reason": None}
+    if skipped.exists():
+        return dict(st, status="invalid", reason=json.loads(skipped.read_text())["reason"])
+    init_meta = pd / "init" / "internal" / "init.json"
+    init_ok = init_meta.exists() and json.loads(init_meta.read_text()).get("ok")
+    res = pd / arm / "result.json"
+    if not res.exists():
+        if init_meta.exists() and not init_ok:
+            return dict(st, status="invalid", reason="no valid first program")
+        return dict(st, status="missing")
+    r = json.loads(res.read_text())
+    final = Path(r["final_dir"])
+    final = final if final.is_absolute() else res.parent / final
+    first = json.loads((pd / arm / "log.jsonl").read_text().splitlines()[0])
+    fit_kept = bool((first.get("mask_fit") or {}).get("kept"))
+    st["dirs"] = {"init": pd / "init", "round0": pd / arm / "init_fit" if fit_kept else pd / "init",
+                  "final": final}
+    # costs: the arm's own calls + the shared first program (+ the questions, for qa arms)
+    tr = json.loads(init_meta.read_text()).get("transcript", []) if init_meta.exists() else []
+    c_init = _usage_cost({"prompt_tokens": sum(t.get("prompt_tokens") or 0 for t in tr),
+                          "output_tokens": sum(t.get("output_tokens") or 0 for t in tr)}, prices)
+    c_arm = _usage_cost(r, prices)
+    uf = pd / "internal" / "usage.json"
+    c_q = None
+    if uf.exists() and (pd / "questions.json").exists():
+        u = json.loads(uf.read_text())
+        if "after_questions" in u and "after_init" in u:
+            c_q = _usage_cost({k: u["after_questions"][k] - u["after_init"][k]
+                               for k in ("prompt_tokens", "output_tokens")}, prices)
+    st.update(status="ok", stop=r.get("stop"), rounds_run=r.get("rounds_run"),
+              logged_iou3d=r.get("iou3d"), wall_minutes=(r.get("wall_seconds") or 0) / 60,
+              cost_init=c_init, cost_arm=c_arm, cost_questions=c_q)
+    return st
+
+
+def stage_cost(st, stage, qa_arm):
+    """USD spent to get this stage: init/round0 = the first program only (Gemini one-shot);
+    final = that + the arm's own calls + (question arms) the shared question calls. None if
+    the run has no price table."""
+    if st.get("cost_init") is None:
+        return None
+    if stage != "final":
+        return st["cost_init"]
+    if st.get("cost_arm") is None:
+        return None
+    return st["cost_init"] + st["cost_arm"] + ((st.get("cost_questions") or 0) if qa_arm else 0)
+
+
+def part_meta(part: str):
+    """GT-free facts about the photos of a part, for strata: VGGT's self-check flag."""
+    q = json.loads((RC / "test50" / "poses" / f"{part}.json").read_text()).get("quality", {})
+    gt95 = {l.strip().split("/")[-1] for l in (RC / "test50_gt95" / "ids.txt").read_text().split()}
+    return {"vggt_flag": q.get("flag"), "gt95": part in gt95}
+
+
+# ------------------------------------------------------------------ statistics
+def boot_ci(d, n=10000, seed=0):
+    rng = np.random.default_rng(seed)
+    means = rng.choice(d, (n, len(d)), replace=True).mean(1)
+    return float(np.percentile(means, 2.5)), float(np.percentile(means, 97.5))
+
+
+def paired(a: dict, b: dict):
+    """a, b: {part: value}. -> stats of a - b over the parts both have."""
+    common = sorted(p for p in set(a) & set(b) if a[p] is not None and b[p] is not None)
+    if len(common) < 2:
+        return None
+    d = np.array([a[p] - b[p] for p in common])
+    out = {"n": len(common), "mean": float(d.mean()), "median": float(np.median(d)),
+           "wins": int((d > TIE).sum()), "ties": int((abs(d) <= TIE).sum()),
+           "losses": int((d < -TIE).sum()), "ci": boot_ci(d), "p": None}
+    try:
+        from scipy.stats import wilcoxon
+        if np.any(d != 0) and len(common) >= 5:
+            out["p"] = float(wilcoxon(d).pvalue)
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
+def holm(ps):
+    """Holm-Bonferroni adjusted p-values (None stays None)."""
+    idx = sorted((p, i) for i, p in enumerate(ps) if p is not None)
+    out, run = [None] * len(ps), 0.0
+    for k, (p, i) in enumerate(idx):
+        run = max(run, min(1.0, (len(idx) - k) * p))
+        out[i] = run
+    return out
+
+
+def fmt(x, f="{:.3f}"):
+    return "–" if x is None or (isinstance(x, float) and np.isnan(x)) else f.format(x)
+
+
+def cadrille_published(parts):
+    """cadrille's per-part test50 scores (cadrille/results/realcad_test50.md, eval_realcad
+    protocol) -> {part: (IoU aligned, IoU raw)} as fractions."""
+    f = ROOT / "cadrille" / "results" / "realcad_test50.md"
+    out = {}
+    for line in f.read_text().splitlines():
+        m = re.match(r"\|\s*(\d{8})\s*\|\s*(yes|no)\s*\|\s*([\d.]+|–|-)?\s*\|[^|]*\|\s*([\d.]+|–|-)?\s*\|", line)
+        if m and m[1] in parts and m[2] == "yes":
+            out[m[1]] = (float(m[3]) / 100, float(m[4]) / 100)
+    return out
+
+
+# ------------------------------------------------------------------ main
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--glob", default="runs/*_rc_*")
+    ap.add_argument("--parts", type=Path, default=RC / "test50_eval.txt")
+    ap.add_argument("--out", type=Path, default=ROOT / "results" / "realcad")
+    ap.add_argument("--external", action="append", default=[], metavar="NAME=DIR",
+                    help="extra predictions DIR/<part>.stl (or <part>_raw.stl) in any frame, "
+                         "scored with the frame-free protocols only (aln, cad, orc_aln)")
+    ap.add_argument("--jobs", type=int, default=8)
+    args = ap.parse_args()
+    parts = [l.strip() for l in args.parts.read_text().splitlines() if l.strip()]
+
+    rows, jobs, missing = [], {}, defaultdict(list)
+    for base, runs in run_configs(args.glob).items():
+        cfgs = [json.loads((r / "config.json").read_text()) for r in runs]
+        prices = next((c["prices"] for c in reversed(cfgs) if c.get("prices")), None)
+        arms = list(dict.fromkeys(a for c in cfgs for a in c.get("arms", [])))
+        for arm in arms:
+            for part in parts:
+                st = {"status": "missing"}
+                for run in runs:                 # a later _partN wins
+                    s = part_state(run, part, arm, prices)
+                    if s["status"] != "missing":
+                        st = s
+                if st["status"] == "missing":
+                    missing[f"{base}/{arm}"].append(part)
+                    continue
+                run = next(r for r in runs if r.name == st["run"])
+                cfg = json.loads((run / "config.json").read_text())
+                target = Path(cfg["targets"][part])
+                target = target if target.is_absolute() else ROOT / target
+                setting = target.parent.name
+                bbox = run / "parts" / part / "internal" / "bbox.json"
+                base_row = {"config": f"{base}/{arm}", "run": run.name, "arm": arm, "part": part,
+                            "setting": setting, "status": st["status"], "reason": st["reason"],
+                            "bbox_source": json.loads(bbox.read_text()).get("source")
+                            if bbox.exists() else None, **part_meta(part)}
+                for stage in STAGES:
+                    row = dict(base_row, stage=stage)
+                    if st["status"] == "ok":
+                        row.update({k: st.get(k) for k in ("stop", "rounds_run", "wall_minutes",
+                                                            "logged_iou3d")})
+                        row["cost_usd"] = stage_cost(st, stage, arm in QA_ARMS)
+                        d = st["dirs"][stage]
+                        key = str(d / "solid.stl")
+                        jobs[key] = (str(target), key, part, str(split_dir(target)), "target")
+                        row["_job"] = key
+                    rows.append(row)
+    for spec in args.external:
+        name, d = spec.split("=", 1)
+        for part in parts:
+            f = next((p for p in (Path(d) / f"{part}.stl", Path(d) / f"{part}_raw.stl") if p.exists()), None)
+            row = {"config": f"ext/{name}", "arm": name, "part": part, "setting": "any",
+                   "stage": "final", **part_meta(part),
+                   "status": "ok" if f else "invalid", "reason": None if f else "no mesh"}
+            if f:
+                jobs[str(f)] = (None, str(f), part, str(RC / "test50"), "free")
+                row["_job"] = str(f)
+            rows.append(row)
+
+    print(f"scoring {len(jobs)} candidates for {len(rows)} rows ...", flush=True)
+    keys = list(jobs)
+    with ProcessPoolExecutor(args.jobs) as ex:
+        res = dict(zip(keys, ex.map(score_candidate, [jobs[k] for k in keys])))
+    for r in rows:
+        if "_job" in r:
+            r.update(res[r.pop("_job")])
+        elif r["status"] == "invalid":       # no program: overlap 0 (rule a), no distances
+            r.update(iou_reg=0.0, iou_aln=0.0, iou_cad=0.0, iou_cad_raw=0.0)
+
+    args.out.mkdir(parents=True, exist_ok=True)
+    cols = ["config", "setting", "stage", "part", "run", "arm", "status", "reason", "iou_aln",
+            "iou_reg", "iou_cad", "iou_cad_raw", "orc_aln", "orc_reg", "chamfer_reg",
+            "cd_cad_x1000", "aln_scale", "aln_start", "watertight", "gt_watertight",
+            "logged_iou3d", "vggt_flag", "gt95", "bbox_source", "stop", "rounds_run",
+            "wall_minutes", "cost_usd", "note"]
+    with open(args.out / "realcad_eval.csv", "w", newline="") as f:
+        w = csv.DictWriter(f, cols, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(sorted(rows, key=lambda r: (r["config"], r["stage"], r["part"])))
+    write_readme(args, rows, parts, missing)
+
+
+def write_readme(args, rows, parts, missing):
+    by = defaultdict(list)
+    for r in rows:
+        by[(r["config"], r["stage"])].append(r)
+    val = lambda cfg, st, k: {r["part"]: r.get(k) for r in by.get((cfg, st), [])}
+    cad_pub = cadrille_published(set(parts))
+    L = [f"# RealCAD evaluation ({args.glob}, {len(parts)} parts in {args.parts.name})", "",
+         "Every program re-scored offline against the hidden GT. Protocols: see `realcad_eval.py`. "
+         "**aln** (primary) = 3D IoU after a similarity alignment (shape only); reg = in the "
+         "target frame; cad = cadrille's RealCAD protocol; orc = OpenRealCAD's Chamfer "
+         "(median, lower is better). IoU rule (a): an open solid or a part with no program "
+         f"scores 0. Ties: |Δ| ≤ {TIE}.", ""]
+    settings = sorted({r["setting"] for r in rows})
+    for s in settings:
+        L += [f"## {SETTINGS.get(s, s)}", "",
+              "| method | stage | n | IoU aln mean [95% CI] | median | IoU reg | IoU cad | "
+              "orc mCD aln | orc mCD reg | IR % | open | $/part | min/part |",
+              "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+        if cad_pub:
+            v = [x[0] for x in cad_pub.values()]
+            L.append(f"| cadrille (photos, one-shot; cadrille/results) | – | {len(v)} | – | – | – | "
+                     f"{np.mean(v):.3f} | – | – | 0 | – | – | – |")
+        for (cfg, st), rs in sorted(by.items()):
+            if rs[0]["setting"] != s and not cfg.startswith("ext/"):
+                continue
+            if cfg.startswith("ext/") and s != settings[0]:
+                continue
+            a = [r["iou_aln"] for r in rs if r.get("iou_aln") is not None]
+            ci = boot_ci(np.array(a)) if len(a) > 1 else None
+            med = lambda k: (np.median([r[k] for r in rs if r.get(k) is not None])
+                             if any(r.get(k) is not None for r in rs) else None)
+            mean = lambda k: (np.mean([r[k] for r in rs if r.get(k) is not None])
+                              if any(r.get(k) is not None for r in rs) else None)
+            inv = sum(r["status"] == "invalid" for r in rs)
+            L.append(f"| {cfg} | {st} | {len(rs)} | {fmt(np.mean(a) if a else None)} "
+                     f"[{fmt(ci[0] if ci else None)}, {fmt(ci[1] if ci else None)}] | "
+                     f"{fmt(np.median(a) if a else None)} | {fmt(mean('iou_reg'))} | "
+                     f"{fmt(mean('iou_cad'))} | {fmt(med('orc_aln'), '{:.4f}')} | "
+                     f"{fmt(med('orc_reg'), '{:.4f}')} | {100 * inv / len(rs):.1f} | "
+                     f"{sum(r.get('watertight') is False for r in rs)} | {fmt(mean('cost_usd'), '{:.2f}')} | "
+                     f"{fmt(mean('wall_minutes'), '{:.1f}') if st == 'final' else '–'} |")
+        L.append("")
+
+    def comp_table(specs, title, correct):
+        out, ps = [], []
+        for a, sa, b, sb, label in specs:
+            for key in ("iou_aln", "iou_reg"):
+                st = paired(val(a, sa, key), val(b, sb, key))
+                if st:
+                    out.append((label, f"{a} {sa} − {b} {sb}", key, st))
+                    ps.append(st["p"] if key == "iou_aln" else None)
+        if not out:
+            return []
+        adj = holm(ps) if correct else [None] * len(ps)
+        T = [f"## {title}", "", "| comparison | Δ | metric | n | mean Δ [95% CI] | W / T / L | "
+             "Wilcoxon p | Holm p |", "|---|---|---|---|---|---|---|---|"]
+        for (label, what, key, st), hp in zip(out, adj):
+            T.append(f"| {label} | {what} | {key} | {st['n']} | {st['mean']:+.3f} "
+                     f"[{st['ci'][0]:+.3f}, {st['ci'][1]:+.3f}] | {st['wins']} / {st['ties']} / "
+                     f"{st['losses']} | {fmt(st['p'])} | {fmt(hp)} |")
+        return T + [""]
+
+    L += comp_table(PRIMARY, "Pre-registered primary comparisons (Holm over the aln tests)", True)
+    L += comp_table(SECONDARY, "Secondary comparisons (no correction)", False)
+
+    # strata: GT-free facts about each part's photos and measurements
+    L += ["## Strata (final, IoU aln mean)", "",
+          "VGGT flag: its own photo-only self-check (`data/realcad/test50/poses`). Start box: "
+          "`hull` = the silhouettes' visual hull; `depth` = fallback when the hull was empty "
+          "(cameras and masks contradict each other) or had < 2 views.", "",
+          "| config | stratum | n | IoU aln | round0 | Δ (final − round0) |", "|---|---|---|---|---|---|"]
+    for (cfg, st), rs in sorted(by.items()):
+        if st != "final" or cfg.startswith("ext/"):
+            continue
+        r0 = val(cfg, "round0", "iou_aln")
+        groups = defaultdict(list)
+        for r in rs:
+            groups[f"VGGT {r['vggt_flag']}"].append(r)
+            groups[f"start box {r['bbox_source']}"].append(r)
+            groups["gt95 subset" if r["gt95"] else "outside gt95"].append(r)
+        for g, grs in sorted(groups.items()):
+            a = [r["iou_aln"] for r in grs if r.get("iou_aln") is not None]
+            b = [r0[r["part"]] for r in grs if r0.get(r["part"]) is not None]
+            dd = [r["iou_aln"] - r0[r["part"]] for r in grs
+                  if r.get("iou_aln") is not None and r0.get(r["part"]) is not None]
+            L.append(f"| {cfg} | {g} | {len(grs)} | {fmt(np.mean(a) if a else None)} | "
+                     f"{fmt(np.mean(b) if b else None)} | {fmt(np.mean(dd) if dd else None, '{:+.3f}')} |")
+    L.append("")
+
+    # abstain policy (secondary, GT-free): refine only when the measurements look consistent
+    L += ["## Abstain policy (secondary)", "",
+          "Keep round 0 instead of the loop's result when the part's measurements fail a GT-free "
+          "check: VGGT flag not `ok`, or an empty visual hull (start box from depth).", "",
+          "| config | n | final | round0 | abstain policy | parts abstained |", "|---|---|---|---|---|---|"]
+    for (cfg, st), rs in sorted(by.items()):
+        if st != "final" or cfg.startswith("ext/"):
+            continue
+        r0 = val(cfg, "round0", "iou_aln")
+        pol, n_ab, fin, rr0 = [], 0, [], []
+        for r in rs:
+            if r.get("iou_aln") is None or r0.get(r["part"]) is None:
+                continue
+            bad = r["vggt_flag"] != "ok" or r["bbox_source"] == "depth"
+            bad = bad and r["setting"] == "realcad_test50"
+            n_ab += bad
+            pol.append(r0[r["part"]] if bad else r["iou_aln"])
+            fin.append(r["iou_aln"])
+            rr0.append(r0[r["part"]])
+        if pol:
+            L.append(f"| {cfg} | {len(pol)} | {np.mean(fin):.3f} | {np.mean(rr0):.3f} | "
+                     f"{np.mean(pol):.3f} | {n_ab} |")
+    L.append("")
+
+    L += ["## Published numbers on the same dataset (not head-to-head)", "",
+          "OpenRealCAD Table 3, real-domain test: their 30 % test split of the same 392 printed "
+          "parts (not released; we use test50, a different subset), methods trained on DeepCAD "
+          "renders plus the other 70 % of these real photos; ours uses none of them. Same "
+          "Chamfer convention as our `orc` columns (DeepCAD's evaluate_ae_cd.py); their models "
+          "predict in the canonical frame, so compare with `orc mCD reg` for the oracle "
+          "setting and with `orc mCD aln` otherwise (stated alignment).", "",
+          "| method | mCD ↓ | IR % ↓ |", "|---|---|---|"]
+    L += [f"| {m} | {cd:.3f} | {ir:.2f} |" for m, cd, ir in PUBLISHED]
+    if cad_pub:
+        L += ["", f"cadrille on these {len(cad_pub)} parts (same photos, eval_realcad protocol = our "
+              f"`cad` column): IoU aligned {np.mean([v[0] for v in cad_pub.values()]):.3f}, raw "
+              f"{np.mean([v[1] for v in cad_pub.values()]):.3f}."]
+
+    notes = [f"- {r['config']} {r['stage']} {r['part']}: {r['note']}" for r in rows if r.get("note")]
+    notes += [f"- {r['config']} {r['part']}: no program ({r['reason']})" for r in rows
+              if r["status"] == "invalid" and r["stage"] == "final"]
+    notes += [f"- {c}: missing {', '.join(ps)} (still running, or crashed: rerun as _partN)"
+              for c, ps in missing.items() if ps]
+    drift = [abs(r["iou_reg"] - r["logged_iou3d"]) for r in rows if r["stage"] == "final"
+             and r.get("iou_reg") and r.get("logged_iou3d") is not None and r.get("watertight")]
+    L += ["", "## Checks", "",
+          f"- recomputed vs logged 3D IoU (reg, final, closed solids): max difference "
+          f"{fmt(max(drift) if drift else None, '{:.2e}')} over {len(drift)} parts", *notes]
+    (args.out / "README.md").write_text("\n".join(L) + "\n")
+    print("\n".join(L))
+    print(f"\nwrote {args.out / 'realcad_eval.csv'} and README.md")
+
+
+if __name__ == "__main__":
+    main()
