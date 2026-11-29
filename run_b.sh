@@ -14,6 +14,12 @@
 #   PRO_MODEL=<vertex id> VERTEX_PRICE_INPUT_PER_M=<$> VERTEX_PRICE_OUTPUT_PER_M=<$> \
 #     bash run_b.sh pro        # E2a: the stronger model one-shot from the 4 views (--rounds 0)
 #                              # + E3: the same model in our harness (as abl_main, seed 0)
+#   As planned, E2a on all 36 parts and E3 on 12 only (E3 on all 36 would cost about 3x):
+#     ONLY=oneshot_pro bash run_b.sh pro                                  # E2a, 36 parts
+#     ONLY=pro_geo PARTS=data/fusion360/e3_pro12.txt bash run_b.sh pro    # E3, 12 parts
+#   e3_pro12.txt: 4 parts per band of cadrille's start IoU (< 0.6, 0.6-0.9, > 0.9; the 30
+#   parts with a closed GT), the numerically lowest ids in each band, fixed before any Pro run.
+#   ONLY=<ids> runs only those configs of the chosen mode (any mode).
 # Unattended: start budget_guard.py next to it (stops a config that overspends).
 #   DRY=1 bash run_b.sh        # print each lane's commands (targets left out), start nothing
 #
@@ -73,6 +79,12 @@ case "${1:-required}" in
                 "pro_geo|${INIT[*]} --arm geo --model $PRO_MODEL") ;;
   *) echo "usage: bash run_b.sh [required|secondary|c|pro]"; exit 1 ;;
 esac
+if [ -n "${ONLY:-}" ]; then   # only these config ids, e.g. ONLY=oneshot_pro
+  keep=()
+  for c in "${CONFIGS[@]}"; do case " $ONLY " in *" ${c%%|*} "*) keep+=("$c") ;; esac; done
+  [ "${#keep[@]}" -gt 0 ] || { echo "ONLY=$ONLY matches no config of this mode"; exit 1; }
+  CONFIGS=("${keep[@]}")
+fi
 LANES=${LANES:-3}
 mkdir -p logs
 
