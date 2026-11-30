@@ -79,6 +79,10 @@ ROOT = Path(__file__).parent
 RUNS = ROOT / "runs"          # default home of run folders (git-ignored)
 GRID_VIEWS = layout.grid_views()   # the 4 rig cameras, 2x2 grid order
 BUILD_TIMEOUT = 180  # seconds; model-written code can be pathological
+RENDER_EXIT = 3      # generate_solid.RENDER_EXIT: the renderer failed, not the program
+# renderer retries: 30 s, 1, 2, 4 min, then every 5 min for up to 12 h. A closed laptop lid
+# (no screen on macOS) then pauses the run until the lid opens instead of skipping parts.
+RENDER_WAITS = (30, 60, 120, 240) + (300,) * 143
 BENEFIT = 0.005      # 3D IoU change that counts as a real improvement / harm (offline label)
 TEMPERATURE = 1.0    # Gemini 3's recommended setting
 ALL_YES_GEO = 0.98   # arms with geometric evidence only stop on "all questions Yes" when the
@@ -142,10 +146,13 @@ def detail_strip(target_dir: Path, cand_dir: Path, weights=None, tile=256, margi
     -> (png bytes, view) or (None, None)."""
     tv, _ = load_views(target_dir)
     cv, _ = load_views(cand_dir)
+    vs = list(views or tv)
+    ws = None if weights is None else [float(weights.get(v, 1.0)) for v in vs]
+    use_w = ws is not None and all(np.isfinite(x) for x in ws) and sum(ws) > 0
     best = (0, None, None)
-    for v in (views or tv):
+    for v in vs:
         area, box = largest_residual(tv[v][0], cv[v][0])
-        area *= 1.0 if weights is None else float(weights.get(v, 1.0))
+        area *= float(weights.get(v, 1.0)) if use_w else 1.0
         if box and area > best[0]:
             best = (area, v, box)
     _, v, box = best
@@ -183,10 +190,19 @@ def build(src: str, cand_dir: Path, target_dir: Path, center, sandboxed=False):
         ro = [layout.info(target_dir)] + [p for p in [layout.internal(target_dir, "rig.json")]
                                           if p.exists()]       # photo targets: own cameras
         cmd = sandbox.wrap(cmd, writable=[cand_dir], readonly=ro)
-    try:
-        p = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=BUILD_TIMEOUT)
-    except subprocess.TimeoutExpired:
-        return f"the program took longer than {BUILD_TIMEOUT}s to build; simplify it"
+    for wait in (*RENDER_WAITS, None):
+        try:
+            p = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True,
+                               timeout=BUILD_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            return f"the program took longer than {BUILD_TIMEOUT}s to build; simplify it"
+        if p.returncode != RENDER_EXIT or wait is None:
+            break
+        # not the program's fault (e.g. macOS display asleep): wait, don't spend a repair on it
+        last = (p.stderr.strip().splitlines() or ["no message"])[-1][:100]
+        print(f"  renderer failed ({last}); retrying in {wait}s (display off or lid closed?)",
+              flush=True)
+        time.sleep(wait)
     if p.returncode != 0:
         err = "\n".join(l for l in p.stderr.splitlines() if not l.startswith("FAILED, see"))
         return err.strip()[-1500:] or f"build failed (exit {p.returncode})"
@@ -227,6 +243,7 @@ class Agent:
         self.model, self.think, self.repairs, self.backend = model, think, repairs, backend
         self.view_desc = view_desc            # photo targets: their own cameras (info.json)
         self.views_text = vlm.views_text(desc=view_desc)
+        self.kind = "photos" if view_desc else "renders"   # judge / answer prompt wording
         self.sandboxed = sandboxed
         self.llm_seconds = 0.0
         self.calls = 0
@@ -291,7 +308,7 @@ class Agent:
         -> (keep_new, details)"""
         new_is_b = rng.random() < 0.5
         a, b = (cur_img, new_img) if new_is_b else (new_img, cur_img)
-        prompt = vlm.VLM_JUDGE.format(views=self.views_text)
+        prompt = vlm.VLM_JUDGE.format(views=self.views_text, seen=vlm.JUDGE_SEEN[self.kind])
         text, _ = self.ask([{"role": "user", "content": prompt, "images": [target_img, a, b]}])
         pick = vlm.parse_judgement(text)
         keep_new = pick == ("B" if new_is_b else "A")
@@ -307,8 +324,9 @@ class Agent:
     def answer(self, questions, img):
         qtxt = "\n".join(f"{i}. {q}" for i, q in enumerate(questions, 1))
         text, _ = self.ask([{"role": "user", "images": [img],
-                             "content": vlm.ANSWER_PROMPT.format(views=self.views_text,
-                                                                 questions=qtxt)}])
+                             "content": vlm.ANSWER_PROMPT.format(
+                                 views=self.views_text, questions=qtxt,
+                                 remember=vlm.ANSWER_REMEMBER[self.kind])}])
         return vlm.parse_answers(text, len(questions)), text
 
     def feedback(self, questions, answers):
@@ -324,11 +342,13 @@ def part_questions(agent, part_out: Path, target_img):
     f = part_out / "questions.json"
     if f.exists():
         return json.loads(f.read_text())["questions"]
+    u0 = agent.usage()
     qs, raw = agent.questions(target_img)
     ans, raw_a = agent.answer(qs, target_img) if qs else ([], "")
     kept = [q for q, a in zip(qs, ans) if a == "yes"]
     f.write_text(json.dumps({"questions": kept, "generated": qs, "target_answers": ans,
-                             "reply": raw, "target_reply": raw_a}, indent=2))
+                             "reply": raw, "target_reply": raw_a,
+                             "usage": _usage_delta(u0, agent.usage())}, indent=2))
     return kept
 
 
@@ -490,7 +510,9 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
 
     w = weights if opts.weights and views is None else None   # one view: nothing to cross-check
     cur = score(target_dir, part_out / "init", w, views, gsig)
-    bbox_source = "hull" if opts.bbox_from == "masks" else None
+    # what the prompts call the starting box: the part's actual source (start_bbox may have
+    # fallen back from an empty visual hull to the depth box)
+    bbox_source = getattr(agent, "bbox_source", None)
     fit0 = None
     if opts.mask_fit:          # the start, scaled and moved to the silhouettes (row 0 = after)
         fitted, center, fit0 = mask_fit_step(target_dir, cur, run_dir / "init_fit", center, w,
@@ -567,7 +589,8 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
                     kinds.append("overlay")
                 if sig in ("both", "depth"):
                     images.append(diff_grid(cur["dir"], "_depth_err", views=views))
-                    kinds.append("depth")
+                    kinds.append({"shift": "depth_shift",
+                                  "scale_shift": "depth_scale_shift"}.get(opts.depth_align, "depth"))
             if opts.detail:
                 zoom = ("_depth_signed" if opts.residual_view == "signed"
                         else "_depth_err" if sig == "depth" else "_overlay")
@@ -644,7 +667,9 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
             if need_judge:
                 _, judge_d = agent.judge(target_img, cur_img, render_grid(new["dir"], views=views),
                                          rng)
-            if mode == "judge":
+            if not gate:                          # ablation: every built edit is kept; the
+                keep = True                       # checker informs (arms that see it), never blocks
+            elif mode == "judge":
                 keep = judge_d["keep"]
             elif mode == "geo":
                 keep = geo_keep
@@ -653,8 +678,6 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
             elif mode == "oracle":
                 keep = a is not None and b is not None and b > a
             else:  # always
-                keep = True
-            if not gate:                          # ablation: the checker informs, never blocks
                 keep = True
             decision = {"rule": mode if gate else "gate_off", "geo": geo_d, "judge": judge_d}
             # why the edit ended the way it did, as far as this arm may know it
@@ -683,11 +706,11 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
                          "anchor_round": base_round if br.k else None,
                          "rolled": br.rolled if outcome == "rolled_back" else None,
                          "reverted": reverted,
-                         "geo_keep": geo_keep, "judge": _judge_reason(judge_d)
-                         if reason == "judge" else None,
-                         **{k: geo_d[k] for k in ("gain", "worst_view", "worst_view_drop",
-                                                  "min_gain", "max_view_drop")}}
-                if fb_geo:
+                         "judge": _judge_reason(judge_d) if reason == "judge" else None}
+                if fb_geo:              # only arms that see the geometric evidence hear its verdict
+                    entry.update(geo_keep=geo_keep,
+                                 **{k: geo_d[k] for k in ("gain", "worst_view", "worst_view_drop",
+                                                          "min_gain", "max_view_drop")})
                     entry["delta"] = edit_delta(base["report"], new["report"], w, gsig)
                 if fb == "image" and fb_geo and sig != "depth" and not keep:
                     write_effect_images(target_dir, base["dir"], new["dir"], rd / layout.DIFF,
@@ -815,6 +838,41 @@ def _usage_delta(a, b):
             "calls": b["calls"] - a["calls"],
             "prompt_tokens": b["prompt_tokens"] - a["prompt_tokens"],
             "output_tokens": b["output_tokens"] - a["output_tokens"]}
+
+
+SKIPPED = "skipped.json"   # parts/<part>/internal/: the run produced no program for this part
+
+
+def skip_part(part_out: Path, reason: str):
+    """Record that this part has no program (an invalid output, not a crash: rerunning the
+    same inputs gives the same result), so scoring can count it as a failure."""
+    (part_out / layout.INTERNAL / SKIPPED).write_text(json.dumps({"reason": reason}) + "\n")
+    print(f"  {reason}; skipping part", flush=True)
+
+
+def start_bbox(target: Path, rig: dict, bbox_from: str):
+    """The starting box. -> (lo, hi, source, notes); lo is None if nothing usable is found.
+    masks: the silhouettes' visual hull. It is EMPTY when the cameras and masks contradict
+    each other (on RealCAD test50, VGGT's cameras on 14 of 50 parts) and unbounded or
+    degenerate with too few views, so it falls back to the depth box (logged in notes).
+    depth: the back-projected target depth only, as before."""
+    notes = []
+    n_views = len(json.loads(layout.info(target).read_text())["views"])
+    for src in (("masks", "depth") if bbox_from == "masks" else ("depth",)):
+        if src == "masks" and n_views < 2:        # one silhouette bounds nothing along its rays
+            notes.append(f"masks: a visual hull needs 2+ views (this target has {n_views})")
+            continue
+        try:
+            lo, hi = mask_fit.hull_bbox(target, rig) if src == "masks" \
+                else measure_bbox(target, rig)
+        except Exception as e:  # noqa: BLE001 - try the next source
+            notes.append(f"{src}: {type(e).__name__}: {str(e)[:120]}")
+            continue
+        lo, hi = np.asarray(lo, float), np.asarray(hi, float)
+        if np.isfinite(lo).all() and np.isfinite(hi).all() and (hi - lo > 0).all():
+            return lo, hi, "hull" if src == "masks" else "depth", notes
+        notes.append(f"{src}: not a finite, non-empty box")
+    return None, None, None, notes
 
 
 def prepare_init(args, agent, target, part_out, lo, hi, center, target_img):
@@ -975,25 +1033,41 @@ def main(argv=None):
         for target in targets:
             part_out = args.out / "parts" / target.name
             (part_out / layout.INTERNAL).mkdir(parents=True, exist_ok=True)
-            rig = load_rig_for(target)        # photo targets bring their own cameras
-            lo, hi = (mask_fit.hull_bbox(target, rig) if args.bbox_from == "masks"
-                      else measure_bbox(target, rig))
-            center = (lo + hi) / 2
-            target_img = render_grid(target)
-            weights = view_weights(target, rig)
-            (part_out / layout.INTERNAL / "view_weights.json").write_text(
-                json.dumps(weights, indent=2))
-            agent = Agent(args.model, args.think, args.repairs, args.backend, args.sandbox,
-                          json.loads(layout.info(target).read_text()).get("view_desc"))
-            agent.bbox_source = "hull" if args.bbox_from == "masks" else None
-            print(f"{target.name}: measured bbox {np.round(hi - lo, 1).tolist()} units",
-                  flush=True)
-            try:
-                if not prepare_init(args, agent, target, part_out, lo, hi, center, target_img):
-                    print("  no valid first program; skipping part", flush=True)
+            (part_out / layout.INTERNAL / SKIPPED).unlink(missing_ok=True)
+            try:                              # a bad target skips this part, not the run
+                rig = load_rig_for(target)    # photo targets bring their own cameras
+                lo, hi, bbox_src, tried = start_bbox(target, rig, args.bbox_from)
+                (part_out / layout.INTERNAL / "bbox.json").write_text(json.dumps(
+                    {"requested": args.bbox_from, "source": bbox_src, "tried": tried,
+                     "lo": None if lo is None else lo.tolist(),
+                     "hi": None if hi is None else hi.tolist()}, indent=2))
+                if lo is None:
+                    skip_part(part_out, "no usable starting box: " + "; ".join(tried))
+                    continue
+                if tried:
+                    print(f"  starting box from {bbox_src} ({'; '.join(tried)})", flush=True)
+                center = (lo + hi) / 2
+                target_img = render_grid(target)
+                weights = view_weights(target, rig)
+                (part_out / layout.INTERNAL / "view_weights.json").write_text(
+                    json.dumps(weights, indent=2))
+                agent = Agent(args.model, args.think, args.repairs, args.backend, args.sandbox,
+                              json.loads(layout.info(target).read_text()).get("view_desc"))
+                agent.bbox_source = "hull" if bbox_src == "hull" else None
+                print(f"{target.name}: measured bbox {np.round(hi - lo, 1).tolist()} units",
+                      flush=True)
+                usage = {"start": agent.usage()}    # per-arm rows leave out the shared calls
+                usage_f = part_out / layout.INTERNAL / "usage.json"
+                ok = prepare_init(args, agent, target, part_out, lo, hi, center, target_img)
+                usage["after_init"] = agent.usage()
+                usage_f.write_text(json.dumps(usage, indent=2))
+                if not ok:
+                    skip_part(part_out, "no valid first program")
                     continue
                 questions = part_questions(agent, part_out, target_img) \
                     if any(ARMS[a]["qa"] for a in arms) else []
+                usage["after_questions"] = agent.usage()
+                usage_f.write_text(json.dumps(usage, indent=2))
                 views, arm_img = None, target_img
                 if args.views == "worst":            # fixed for the run, from round 0
                     init_dir = part_out / "init"
@@ -1008,10 +1082,15 @@ def main(argv=None):
                 for i, arm in enumerate(arms):
                     refine_part(agent, arm, target, part_out, args, lo, hi, center, arm_img,
                                 weights, questions, args.seed + i, views)
+                usage["end"] = agent.usage()
+                usage_f.write_text(json.dumps(usage, indent=2))
             except Exception:
                 traceback.print_exc(file=sys.stdout)
                 print(f"  {target.name} crashed; continuing with the next part", flush=True)
-            report.write(args.out)              # README / results stay current mid-run
+            try:
+                report.write(args.out)              # README / results stay current mid-run
+            except Exception as e:  # noqa: BLE001
+                print(f"  (mid-run report skipped: {type(e).__name__}: {e})", flush=True)
         report.write(args.out, finished=True)
     print(f"done: {args.out / 'README.md'}", flush=True)
 

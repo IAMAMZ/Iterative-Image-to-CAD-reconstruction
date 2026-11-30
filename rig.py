@@ -118,11 +118,12 @@ def normalize(mesh, center=None, scale=None):
     return m, center, scale
 
 
-def render_rig(renderer, mesh, rig):
-    """Render a *normalised* mesh from every rig camera -> {name: (rgb, depth, mask)}."""
+def render_rig(renderer, mesh, rig, depth_only=False):
+    """Render a *normalised* mesh from every rig camera -> {name: (rgb, depth, mask)}
+    (rgb None with depth_only)."""
     yfov = math.radians(rig["yfov_deg"])
     return {c["name"]: renderer.render_pose(mesh, c["pose_c2w"], rig["znear"], rig["zfar"], yfov,
-                                            K=c.get("K"))
+                                            K=c.get("K"), depth_only=depth_only)
             for c in rig["cameras"]}
 
 

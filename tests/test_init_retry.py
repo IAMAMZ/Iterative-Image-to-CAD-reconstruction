@@ -37,3 +37,45 @@ def test_transient_failure_is_retried(tmp_path, monkeypatch):
 def test_persistent_failure_skips_the_part(tmp_path, monkeypatch):
     ok, calls, meta = _run(tmp_path, monkeypatch, ["boom", "boom again"])
     assert not ok and not meta["ok"] and meta["error"] == "boom again" and len(calls) == 2
+
+
+def test_renderer_failure_is_retried_not_sent_to_the_model(monkeypatch, tmp_path):
+    """Exit code RENDER_EXIT (renderer failed, e.g. macOS display asleep) is retried after a
+    wait; a real program error (exit 1) comes back at once for the model to repair."""
+    import subprocess
+    import generate_solid
+    assert refine.RENDER_EXIT == generate_solid.RENDER_EXIT
+    codes, waits = [refine.RENDER_EXIT, refine.RENDER_EXIT, 0], []
+    calls = []
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, codes[len(calls) - 1], "", "[RENDER ] IndexError")
+
+    monkeypatch.setattr(refine.subprocess, "run", fake_run)
+    monkeypatch.setattr(refine.time, "sleep", waits.append)
+    src = "import cadquery as cq\nresult = cq.Workplane().box(1, 1, 1)\n"
+    assert refine.build(src, tmp_path / "c", tmp_path, (0, 0, 0)) is None
+    assert len(calls) == 3 and waits == list(refine.RENDER_WAITS[:2])
+
+    codes, calls[:] = [1], []
+    monkeypatch.setattr(refine.subprocess, "run",
+                        lambda cmd, **kw: (calls.append(cmd), subprocess.CompletedProcess(
+                            cmd, 1, "", "[ERROR  ] ValueError: bad"))[1])
+    assert "ValueError" in refine.build(src, tmp_path / "d", tmp_path, (0, 0, 0))
+    assert len(calls) == 1
+
+
+def test_renderer_exception_becomes_render_error(monkeypatch, tmp_path):
+    import pytest
+    import trimesh
+    import generate_solid
+
+    class Broken:
+        def __init__(self, *a):
+            raise IndexError("list index out of range")
+
+    monkeypatch.setattr(generate_solid, "CQRenderer", Broken)
+    rig = {"width": 64, "height": 64, "cameras": []}
+    with pytest.raises(generate_solid.RenderError, match="IndexError"):
+        generate_solid.render_mesh(trimesh.creation.box(), tmp_path, rig)

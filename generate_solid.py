@@ -8,7 +8,9 @@ The program is a .py file that assigns its final shape to `result`
 Output folder layout: see layout.py (program-level files on top, renders/, internal/).
 Every CadQuery operation is checked as it runs (see op_checker.py) and logged to
 <out>/internal/ops_log.jsonl, also when the run fails. Exit code 1 = the program or one of its
-operations was illegal; the log says which step, which line, why, and a hint.
+operations was illegal; the log says which step, which line, why, and a hint. Exit code 3 =
+the renderer itself failed (not the program), e.g. no OpenGL context on macOS while the display
+is asleep; refine.py waits and retries those instead of asking the model to repair them.
 """
 import argparse
 import json
@@ -28,6 +30,13 @@ from rig import load_rig, load_rig_for, normalize, render_rig
 
 # files a run writes; removed first so a failed run never leaves stale results behind
 OUTPUTS = ("solid.step", "solid.stl")
+RENDER_EXIT = 3  # exit code for a renderer failure (refine.RENDER_EXIT must match)
+
+
+class RenderError(RuntimeError):
+    """The renderer failed, not the program: on macOS pyrender opens its OpenGL context through
+    the window server, which has no screen while the display sleeps (IndexError: list index
+    out of range)."""
 
 
 class InvalidSolid(ValueError):
@@ -147,8 +156,11 @@ def render_mesh(mesh, out: Path, rig: dict, normalization: dict | None = None,
     info = dict(info or {})
     norm = normalization or {}
     mesh_n, center, scale = normalize(mesh, norm.get("center"), norm.get("scale"))
-    with CQRenderer(rig["width"], rig["height"]) as r:
-        views = render_rig(r, mesh_n, rig)
+    try:
+        with CQRenderer(rig["width"], rig["height"]) as r:
+            views = render_rig(r, mesh_n, rig)
+    except Exception as e:
+        raise RenderError(f"{type(e).__name__}: {e}") from e
     for name, (rgb, depth, mask) in views.items():
         Image.fromarray(rgb).save(rd / f"{name}.png")
         Image.fromarray((mask * 255).astype(np.uint8)).save(rd / f"{name}_mask.png")
@@ -183,6 +195,11 @@ def main():
         rig = load_rig(args.rig) if args.rig else load_rig_for(args.like)  # photo targets: own cameras
         info = generate(args.program, out, rig, norm,
                         args.center_at)
+    except RenderError as e:
+        if args.traceback:
+            traceback.print_exc()
+        print(f"[RENDER ] the renderer failed, not the program: {e}", file=sys.stderr)
+        sys.exit(RENDER_EXIT)
     except Exception as e:
         if args.traceback:
             traceback.print_exc()

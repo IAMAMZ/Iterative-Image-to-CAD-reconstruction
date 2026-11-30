@@ -78,10 +78,11 @@ class CQRenderer:
                                 zfar=dist + 2 * radius, color=color, bg=bg)
 
     def render_pose(self, mesh, pose, znear, zfar, yfov=None,
-                    color=(0.55, 0.62, 0.72), bg=(0.92, 0.92, 0.92), K=None):
+                    color=(0.55, 0.62, 0.72), bg=(0.92, 0.92, 0.92), K=None, depth_only=False):
         """Render a trimesh from an explicit camera-to-world pose (OpenGL convention).
         K: optional 3x3 OpenCV pixel intrinsics (off-centre principal point allowed, e.g. a
-        cropped photo); overrides yfov."""
+        cropped photo); overrides yfov. depth_only: skip the lights and the colour read-back
+        (rgb is None); the depth and mask are the same as a full render's."""
         pose = np.asarray(pose, dtype=np.float64)
         scene = pyrender.Scene(bg_color=(*bg, 1.0), ambient_light=(0.3, 0.3, 0.3))
         mat = pyrender.MetallicRoughnessMaterial(
@@ -97,6 +98,9 @@ class CQRenderer:
                 yfov=yfov or self.yfov, aspectRatio=self.width / self.height,
                 znear=znear, zfar=zfar)
         scene.add(cam, pose=pose)
+        if depth_only:
+            depth = self.renderer.render(scene, flags=pyrender.RenderFlags.DEPTH_ONLY)
+            return None, depth, depth > 0
         scene.add(pyrender.DirectionalLight(intensity=1.2), pose=pose)  # headlight
         dist = 0.5 * (znear + zfar)
         target = pose[:3, 3] - pose[:3, 2] * dist  # point in front of the camera

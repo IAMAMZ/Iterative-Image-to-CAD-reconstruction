@@ -6,6 +6,21 @@
 #   bash run_b.sh              # the 6 required configs, 3 lanes
 #   LANES=2 bash run_b.sh      # gentler on the machine and on Vertex
 #   bash run_b.sh secondary    # no_detail, no_kernel, signed_resid
+#   bash run_b.sh c            # Run C baselines, paired with abl_main_s1 (SEED=1, this Mac):
+#                              #   premise     = the same loop judged by the VLM (no residuals)
+#                              #   self_refine = Flash looping on its own: no gate, no residuals,
+#                              #                 no kernel notes, no attempt memory (E1b)
+#   SEED=0 bash run_b.sh c     # on the machine that ran abl_main (seed 0) instead
+#   PRO_MODEL=<vertex id> VERTEX_PRICE_INPUT_PER_M=<$> VERTEX_PRICE_OUTPUT_PER_M=<$> \
+#     bash run_b.sh pro        # E2a: the stronger model one-shot from the 4 views (--rounds 0)
+#                              # + E3: the same model in our harness (as abl_main, seed 0)
+#   As planned, E2a on all 36 parts and E3 on 12 only (E3 on all 36 would cost about 3x):
+#     ONLY=oneshot_pro bash run_b.sh pro                                  # E2a, 36 parts
+#     ONLY=pro_geo PARTS=data/fusion360/e3_pro12.txt bash run_b.sh pro    # E3, 12 parts
+#   e3_pro12.txt: 4 parts per band of cadrille's start IoU (< 0.6, 0.6-0.9, > 0.9; the 30
+#   parts with a closed GT), the numerically lowest ids in each band, fixed before any Pro run.
+#   ONLY=<ids> runs only those configs of the chosen mode (any mode).
+# Unattended: start budget_guard.py next to it (stops a config that overspends).
 #   DRY=1 bash run_b.sh        # print each lane's commands (targets left out), start nothing
 #
 # Staged (recommended): every config on 6 parts first (one per stratum), check cost and
@@ -20,7 +35,9 @@
 # Progress:  uv run python check_runs.py          (or --watch 600)
 # Logs:      logs/run_b_lane<N>.log
 # Stop all:  pkill -f "refine.py.*--name abl_"
-# Keep the charger in: caffeinate keeps the Mac awake only while it has power.
+# Keep the charger in and the lid open: caffeinate -dims keeps the Mac awake only while it has
+# power. -d matters: on macOS the renderer needs the display, so a sleeping display makes every
+# build fail. refine.py waits and retries those (up to 12 h), so a closed lid pauses the run.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -52,8 +69,22 @@ case "${1:-required}" in
       "no_detail|${INIT[*]} --arm geo --no-detail"
       "no_kernel|${INIT[*]} --arm geo --no-kernel"
       "signed_resid|${INIT[*]} --arm geo --residual-view signed") ;;
-  *) echo "usage: bash run_b.sh [required|secondary]"; exit 1 ;;
+  c) CONFIGS=(
+      "premise_s${SEED:-1}|${INIT[*]} --arm premise --seed ${SEED:-1}"
+      "self_refine_s${SEED:-1}|${INIT[*]} --arm premise --gate off --no-kernel --feedback none --seed ${SEED:-1}") ;;
+  pro) : "${PRO_MODEL:?set PRO_MODEL to the Vertex Gemini Pro id}"
+       : "${VERTEX_PRICE_INPUT_PER_M:?set the Pro input price (USD per M tokens)}"
+       : "${VERTEX_PRICE_OUTPUT_PER_M:?set the Pro output price (USD per M tokens)}"
+       CONFIGS=("oneshot_pro|--arm geo --rounds 0 --model $PRO_MODEL"
+                "pro_geo|${INIT[*]} --arm geo --model $PRO_MODEL") ;;
+  *) echo "usage: bash run_b.sh [required|secondary|c|pro]"; exit 1 ;;
 esac
+if [ -n "${ONLY:-}" ]; then   # only these config ids, e.g. ONLY=oneshot_pro
+  keep=()
+  for c in "${CONFIGS[@]}"; do case " $ONLY " in *" ${c%%|*} "*) keep+=("$c") ;; esac; done
+  [ "${#keep[@]}" -gt 0 ] || { echo "ONLY=$ONLY matches no config of this mode"; exit 1; }
+  CONFIGS=("${keep[@]}")
+fi
 LANES=${LANES:-3}
 mkdir -p logs
 
@@ -63,12 +94,12 @@ for ((lane = 0; lane < LANES; lane++)); do
     id=${CONFIGS[$i]%%|*}; flags=${CONFIGS[$i]#*|}
     name="${PREFIX:-}abl_$id${SUFFIX:-}"
     cmds+="echo \"=== $name start \$(date)\"; "
-    cmds+="uv run python refine.py ${T[*]} $flags --rounds 6 ${EXTRA:-} --name $name; "
+    cmds+="uv run python refine.py ${T[*]} --rounds 6 $flags ${EXTRA:-} --name $name; "
     cmds+="echo \"=== $name end \$(date)\"; "
   done
   [ -z "$cmds" ] && continue
   if [ -n "${DRY:-}" ]; then echo "lane $((lane + 1)): $cmds" | sed 's|data/generated/targets/fusion360/[^ ]* ||g'; continue; fi
-  nohup caffeinate -i bash -c "$cmds" > "logs/run_b_lane$((lane + 1)).log" 2>&1 &
+  nohup caffeinate -dims bash -c "$cmds" > "logs/run_b_lane$((lane + 1)).log" 2>&1 &
   echo "lane $((lane + 1)) (pid $!): $(for ((i = lane; i < ${#CONFIGS[@]}; i += LANES)); do
     printf '%s ' "${CONFIGS[$i]%%|*}"; done)"
 done

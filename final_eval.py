@@ -38,7 +38,8 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent
 PART_RE = re.compile(r"^\d{4}-\d{2}-\d{2}_(?P<base>.+?)(?:_part(?P<n>\d+))?$")
 B_CONFIGS = {"abl_main_s1", "abl_gemini", "abl_one_view", "abl_no_gate", "abl_patience1",
-             "abl_patience2", "abl_no_detail", "abl_no_kernel", "abl_signed_resid"}
+             "abl_patience2", "abl_no_detail", "abl_no_kernel", "abl_signed_resid",
+             "abl_premise_s1", "abl_self_refine_s1"}   # Run C (E1, E1b): seed 1, this machine
 TIE = 0.005          # |dIoU| below this is a tie
 METRICS = ("iou3d", "chamfer_x1000", "iou3d_cad", "cd_cad", "hausdorff", "f1")
 
@@ -67,6 +68,17 @@ def target_of(run_dir: Path, part: str) -> Path:
     return t if t.is_absolute() else ROOT / t
 
 
+def relocated(path, run_dir) -> Path:
+    """A path refine.py wrote as absolute (result.json `final_dir`), found under `run_dir`
+    when the run folder has moved since (copied to another machine): re-rooted at its last
+    `parts` component. A path that exists, or is not under parts/, is returned as it is."""
+    p = Path(path)
+    if p.exists() or not p.is_absolute() or "parts" not in p.parts:
+        return p
+    i = len(p.parts) - 1 - p.parts[::-1].index("parts")
+    return Path(run_dir).joinpath(*p.parts[i:])
+
+
 def score(job):
     """One part of one config -> row (runs in a worker process)."""
     import trimesh
@@ -76,6 +88,7 @@ def score(job):
     final = Path(res["final_dir"])
     if not final.is_absolute():
         final = Path(res_path).parent / final
+    final = relocated(final, run_dir)
     tgt = target_of(Path(run_dir), part)
     row = {"config": cfg, "part": part, "run": Path(run_dir).name, "final": final.name,
            "stop": res.get("stop"), "rounds_run": res.get("rounds_run"),

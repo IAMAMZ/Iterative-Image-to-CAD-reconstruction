@@ -86,7 +86,9 @@ def depth_alignment(mask_t, depth_t, mask_c, depth_c, align=None):
         if keep.sum() < 10:
             break
         g, s = np.linalg.lstsq(A[keep], c[keep], rcond=None)[0]
-    if not np.isfinite(g) or g <= 0:                   # degenerate: fall back to the shift
+    # degenerate: fall back to the shift. Both depths are in the same frame's units, so g is
+    # near 1; g -> 0 would let a flat candidate "explain" any target relief (zero error)
+    if not np.isfinite(g) or not 0.25 <= g <= 4.0:
         return 1.0, float(np.median(c - t))
     return float(g), float(s)
 
