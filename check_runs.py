@@ -20,6 +20,7 @@ import argparse
 import json
 import re
 import shlex
+import sys
 import time
 from collections import defaultdict
 from pathlib import Path
@@ -43,6 +44,8 @@ FLAGS = [  # (config key, default, how to write it)
     ("detail", True, lambda v: ["--no-detail"]),
     ("images", True, lambda v: ["--no-images"]),
     ("geo_signal", "both", lambda v: ["--geo-signal", v]),
+    ("depth_gain_scale", 1.0, lambda v: ["--depth-gain-scale", str(v)]),
+    ("fix_placement", False, lambda v: ["--fix-placement"]),
     ("residual_view", "split", lambda v: ["--residual-view", v]),
     ("mask_fit", False, lambda v: ["--mask-fit"]),
     ("bbox_from", "depth", lambda v: ["--bbox-from", v]),
@@ -134,7 +137,8 @@ def rerun_command(cfg: dict, parts, name: str) -> str:
     folder = str(Path(next(iter(known.values()))).parent) if known else "data/generated/targets"
     targets = [known.get(p, f"{folder}/{p}") for p in parts]  # same folder as the run's others
     arm_arg = cfg.get("arm") or (",".join(cfg["arms"]) if cfg.get("arms") else "main")
-    cmd = ["caffeinate", "-dims", "uv", "run", "python", "refine.py", *targets,
+    keep_awake = ["caffeinate", "-dims"] if sys.platform == "darwin" else []   # macOS only
+    cmd = [*keep_awake, "uv", "run", "python", "refine.py", *targets,
            "--arm", arm_arg]
     if cfg.get("init"):
         cmd += ["--init", cfg["init"]]
