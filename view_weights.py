@@ -69,7 +69,7 @@ def project(pts: np.ndarray, cam: dict, K):
     return np.rint(row).astype(int), np.rint(col).astype(int), z
 
 
-def _rejected(pts, depth_u, near_u, cam_u, K):
+def _rejected(pts, depth_u, near_u, cam_u, K, depth_tol=DEPTH_TOL):
     """Share of `pts` that view u contradicts (None if none of them fall in u's image)."""
     h, w = depth_u.shape
     row, col, z = project(pts, cam_u, K)
@@ -78,7 +78,7 @@ def _rejected(pts, depth_u, near_u, cam_u, K):
         return None
     row, col, z = row[inside], col[inside], z[inside]
     d = near_u[row, col]          # nearest surface within 1 px; inf = off the silhouette
-    ok = np.isfinite(d) & (z >= d - DEPTH_TOL)
+    ok = np.isfinite(d) & (z >= d - depth_tol)
     return float(1.0 - ok.mean())
 
 
@@ -98,7 +98,7 @@ def measure_bbox(target_dir: Path, rig: dict, views=None, v_offset=V_OFFSET):
 
 
 # ------------------------------------------------------------------ weights
-def consistency(depths: dict, rig: dict, seed=0, v_offset=V_OFFSET) -> dict:
+def consistency(depths: dict, rig: dict, seed=0, v_offset=V_OFFSET, depth_tol=DEPTH_TOL) -> dict:
     """{view: depth map} -> {view: c_v in [0, 1]}."""
     rng = np.random.default_rng(seed)
     cams = {c["name"]: c for c in rig["cameras"] if c["name"] in depths}
@@ -116,7 +116,7 @@ def consistency(depths: dict, rig: dict, seed=0, v_offset=V_OFFSET) -> dict:
         for u in names:
             if u != v and len(pts[v]):
                 rej[v, u] = _rejected(pts[v], depths[u], near[u], cams[u],
-                                     cam_K(cams[u], rig))
+                                     cam_K(cams[u], rig), depth_tol)
     out = {}
     for v in names:
         pair = []
@@ -136,17 +136,18 @@ def to_weights(cons: dict) -> dict:
 
 
 def view_weights(target_dir: Path, rig: dict | None = None, cache=True,
-                 v_offset=V_OFFSET) -> dict:
+                 v_offset=V_OFFSET, depth_tol=DEPTH_TOL) -> dict:
     """Per-view weights of a target dir, cached in <target>/internal/view_weights.json
     (the default offset only, so the caches every reported run read stay as they are)."""
     target_dir = Path(target_dir)
     f = layout.internal(target_dir, CACHE)
-    cache = cache and v_offset == V_OFFSET
+    cache = cache and v_offset == V_OFFSET and depth_tol == DEPTH_TOL
     if cache and f.exists():
         return json.loads(f.read_text())["weights"]
     rig = rig or load_rig_for(target_dir)
     depth = np.load(layout.depth(target_dir))
-    cons = consistency({k: depth[k] for k in depth.files}, rig, v_offset=v_offset)
+    cons = consistency({k: depth[k] for k in depth.files}, rig, v_offset=v_offset,
+                       depth_tol=depth_tol)
     w = to_weights(cons)
     if cache:
         f.parent.mkdir(exist_ok=True)

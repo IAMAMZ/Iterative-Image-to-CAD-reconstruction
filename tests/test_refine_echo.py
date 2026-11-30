@@ -194,3 +194,32 @@ def test_open_solid_edit_counts_as_bad():
     assert outcome({"status": "failed", "iou3d": None, "verdict": None}) == "neutral"
     assert outcome({"status": "ok", "iou3d": 0.5, "verdict": "neutral"}) == "neutral"
     assert outcome({"status": "ok", "iou3d": 0.9, "verdict": "beneficial"}) == "good"
+
+
+def test_handover_to_judge_when_no_view_is_trusted(f360_target, tmp_path, monkeypatch):
+    """--handover judge: with every view weight 0 the geo arm runs as premise (the judge
+    decides, no geometric evidence); the folder keeps the geo name and logs why."""
+    import vlm
+    monkeypatch.setattr(vlm, "ECHO_NO_CHANGE_P", 0.0)
+    monkeypatch.setattr(refine, "view_weights", lambda t, rig=None, **k: {
+        c: 0.0 for c in ("top_front", "top_right", "top_back", "top_left")})
+    out, part, rows, prompts = _echo_run(f360_target, tmp_path, "--handover", "judge", rounds=2)
+    res = json.loads((part / "geo" / "result.json").read_text())
+    assert res["decider"] == "premise"
+    assert json.loads((part / "internal" / "handover.json").read_text())["runs_as"] == "premise"
+    built = [r for r in rows[1:] if r["status"] == "ok"]
+    assert built and all(r["vlm_decision"] is not None for r in built)      # the judge decided
+    assert not any("silhouette" in p.lower() and "residual" in p.lower() for p in prompts)
+
+
+def test_handover_keeps_the_gate_when_a_view_is_trusted(f360_target, tmp_path, monkeypatch):
+    import vlm
+    monkeypatch.setattr(vlm, "ECHO_NO_CHANGE_P", 0.0)
+    out, part, rows, _ = _echo_run(f360_target, tmp_path, "--handover", "judge",
+                                   "--weight-tol", "0.06", rounds=2)
+    res = json.loads((part / "geo" / "result.json").read_text())
+    assert res["decider"] == "geo" and not (part / "internal" / "handover.json").exists()
+    built = [r for r in rows[1:] if r["status"] == "ok"]
+    assert built and all(r["vlm_decision"] is None for r in built)          # the gate decided
+    cfg = json.loads((out / "config.json").read_text())
+    assert cfg["handover"] == "judge" and cfg["weight_tol"] == 0.06

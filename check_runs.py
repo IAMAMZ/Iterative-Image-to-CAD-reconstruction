@@ -46,6 +46,8 @@ FLAGS = [  # (config key, default, how to write it)
     ("geo_signal", "both", lambda v: ["--geo-signal", v]),
     ("depth_gain_scale", 1.0, lambda v: ["--depth-gain-scale", str(v)]),
     ("fix_placement", False, lambda v: ["--fix-placement"]),
+    ("weight_tol", 0.03, lambda v: ["--weight-tol", str(v)]),
+    ("handover", "off", lambda v: ["--handover", v]),
     ("residual_view", "split", lambda v: ["--residual-view", v]),
     ("mask_fit", False, lambda v: ["--mask-fit"]),
     ("bbox_from", "depth", lambda v: ["--bbox-from", v]),
