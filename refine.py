@@ -63,7 +63,7 @@ import vertex_ai
 import vlm
 from compare import compare, largest_residual, load_views, write_effect_images
 from eval3d import evaluate, properties
-from geo_check import (DEPTH_GAIN_SCALE, SIGNALS, edit_delta, geo_accept, geo_score, residual_table, restrict,
+from geo_check import (DEPTH_GAIN_SCALE, SIGNALS, TRUSTED, edit_delta, geo_accept, geo_score, residual_table, restrict,
                        weighted_means)
 import layout
 import compare as compare_mod
@@ -73,7 +73,7 @@ import report
 import sandbox
 from rig import load_rig_for
 from summarize_runs import normalize_program
-from view_weights import FIXED_V_OFFSET, V_OFFSET, measure_bbox, view_weights
+from view_weights import DEPTH_TOL, FIXED_V_OFFSET, V_OFFSET, measure_bbox, view_weights
 
 ROOT = Path(__file__).parent
 RUNS = ROOT / "runs"          # default home of run folders (git-ignored)
@@ -500,10 +500,12 @@ def mask_fit_step(target_dir, cur, fit_dir, center, w, views, sig, note, sandbox
 
 
 def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_img, weights,
-                questions, seed, views=None):
+                questions, seed, views=None, behave=None):
     """views: the cameras the checker and the agent use (None = all; `--views worst` passes
-    the one view picked from the round-0 program)."""
-    spec = ARMS[arm]
+    the one view picked from the round-0 program). behave: run this arm as another arm
+    (--handover: the geo arm runs as premise when no view can be trusted); files and logs
+    keep `arm`'s name."""
+    spec = ARMS[behave or arm]
     sig = opts.geo_signal
     # what the keep decision uses (--gate-signal); the agent's evidence still follows `sig`
     gsig = sig if opts.gate_signal == "same" else opts.gate_signal
@@ -816,7 +818,8 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
         stop = "rounds"
     cur = br.anchor                       # never an uncommitted branch
     _link_dir(cur["dir"], run_dir / "final")
-    final = {"part": target_dir.name, "arm": arm, "stop": stop, "rounds_run": r,
+    final = {"part": target_dir.name, "arm": arm, "decider": behave or arm,
+             "stop": stop, "rounds_run": r,
              "final_dir": str(cur["dir"]), "mean_iou": cur["report"]["mean_iou"],
              "w_iou": cur["w_iou"], **cur["e3d"], "patience": br.k,
              "ended_on_branch": br.on_branch,
@@ -963,6 +966,16 @@ def main(argv=None):
                     help="what the geometric check uses, for both the agent's evidence and the "
                          "keep decision: silhouette + depth (both), silhouette only (mask) or "
                          "depth error only (depth; no per-view IoU guard)")
+    ap.add_argument("--weight-tol", type=float, default=DEPTH_TOL,
+                    help=f"view weights: how far (normalised units) a point may sit in front of "
+                         f"another view's surface before that view contradicts it. {DEPTH_TOL} = "
+                         "exact rendered depth (every reported run); estimated VGGT depth needs "
+                         "~0.06 (RealCAD dev part 7186: good views 0.63-0.78 -> 0.91-0.97)")
+    ap.add_argument("--handover", default="off", choices=["off", "judge"],
+                    help="judge: on a part where no view weight reaches TRUSTED (the cameras or "
+                         "depth contradict each other), the geo arm runs as the premise arm: the "
+                         "VLM judge decides and the agent gets no geometric evidence. Logged in "
+                         "internal/handover.json and result.json `decider`")
     ap.add_argument("--fix-placement", action="store_true",
                     help="back-project target depth at the row offset pyrender actually samples "
                          f"({FIXED_V_OFFSET}, not the pixel centre), for the starting box, the "
@@ -1088,7 +1101,7 @@ def main(argv=None):
                     print(f"  starting box from {bbox_src} ({'; '.join(tried)})", flush=True)
                 center = (lo + hi) / 2
                 target_img = render_grid(target)
-                weights = view_weights(target, rig, v_offset=v_off)
+                weights = view_weights(target, rig, v_offset=v_off, depth_tol=args.weight_tol)
                 (part_out / layout.INTERNAL / "view_weights.json").write_text(
                     json.dumps(weights, indent=2))
                 agent = Agent(args.model, args.think, args.repairs, args.backend, args.sandbox,
@@ -1122,9 +1135,19 @@ def main(argv=None):
                         {"views": views, "rule": "worst view of the round-0 program",
                          "bbox_size_one_view": np.round(hi - lo, 1).tolist()}))
                     print(f"  one view: {views[0]}", flush=True)
+                trusted = [v for v, x in weights.items() if x >= TRUSTED]
                 for i, arm in enumerate(arms):
+                    behave = None
+                    if args.handover == "judge" and ARMS[arm]["accept"] == "geo" and not trusted:
+                        behave = "premise"        # no view to measure against: the VLM decides
+                        (part_out / layout.INTERNAL / "handover.json").write_text(json.dumps(
+                            {"arm": arm, "runs_as": behave, "weights": weights,
+                             "rule": f"no view weight >= {TRUSTED} (depth_tol {args.weight_tol})"},
+                            indent=2))
+                        print(f"  [{arm}] no trusted view: handing over to the VLM judge "
+                              f"(runs as {behave})", flush=True)
                     refine_part(agent, arm, target, part_out, args, lo, hi, center, arm_img,
-                                weights, questions, args.seed + i, views)
+                                weights, questions, args.seed + i, views, behave)
                 usage["end"] = agent.usage()
                 usage_f.write_text(json.dumps(usage, indent=2))
             except Exception:
