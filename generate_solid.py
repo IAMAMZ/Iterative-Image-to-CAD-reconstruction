@@ -47,6 +47,11 @@ class InvalidSolid(ValueError):
         self.hint = hint
 
 
+class ProgramExit(RuntimeError):
+    """The program called exit() / raise SystemExit: a failed build, not a successful one
+    with no outputs (SystemExit is not an Exception, so it would skip every handler)."""
+
+
 def load_solid(program: Path, trace: OpTrace | None = None) -> cq.Shape:
     """Execute the program and return its `result` as a single cq.Shape.
     With a trace, every Workplane operation is checked and logged while it runs."""
@@ -122,7 +127,11 @@ def generate(program: Path, out: Path, rig: dict, normalization: dict | None = N
     (out / layout.INTERNAL).mkdir(exist_ok=True)
     trace = OpTrace(program)
     try:
-        shape = load_solid(program, trace)
+        try:
+            shape = load_solid(program, trace)
+        except SystemExit as e:
+            raise ProgramExit(f"the program called exit({e.code!r}); it must define `result` "
+                              "and not exit") from None
         info = check_solid(shape)
         if center_at is not None:
             c = (np.array(info["bbox_min"]) + np.array(info["bbox_max"])) / 2

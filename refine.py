@@ -63,7 +63,7 @@ import vertex_ai
 import vlm
 from compare import compare, largest_residual, load_views, write_effect_images
 from eval3d import evaluate, properties
-from geo_check import (SIGNALS, edit_delta, geo_accept, geo_score, residual_table, restrict,
+from geo_check import (DEPTH_GAIN_SCALE, SIGNALS, edit_delta, geo_accept, geo_score, residual_table, restrict,
                        weighted_means)
 import layout
 import compare as compare_mod
@@ -73,7 +73,7 @@ import report
 import sandbox
 from rig import load_rig_for
 from summarize_runs import normalize_program
-from view_weights import measure_bbox, view_weights
+from view_weights import FIXED_V_OFFSET, V_OFFSET, measure_bbox, view_weights
 
 ROOT = Path(__file__).parent
 RUNS = ROOT / "runs"          # default home of run folders (git-ignored)
@@ -206,7 +206,31 @@ def build(src: str, cand_dir: Path, target_dir: Path, center, sandboxed=False):
     if p.returncode != 0:
         err = "\n".join(l for l in p.stderr.splitlines() if not l.startswith("FAILED, see"))
         return err.strip()[-1500:] or f"build failed (exit {p.returncode})"
+    if not ((cand_dir / "solid.stl").exists() and layout.info(cand_dir).exists()):
+        return "the build exited without writing a solid (did the program exit early?)"
     return None
+
+
+def settings(backend: str) -> dict:
+    """Constants that change results but are not command-line flags, written into every
+    run's config.json so a run folder says which values it used (audit N6)."""
+    import inspect
+    import compare as compare_mod
+    import geo_check
+    import view_weights as vw
+    gate = inspect.signature(geo_check.geo_accept).parameters   # not refine.geo_accept (tests stub it)
+    out = {"BENEFIT": BENEFIT, "TEMPERATURE": TEMPERATURE, "ALL_YES_GEO": ALL_YES_GEO,
+           "FB_ATTEMPTS": FB_ATTEMPTS, "FB_HISTORY": FB_HISTORY, "FB_DIFF_LINES": FB_DIFF_LINES,
+           "BUILD_TIMEOUT": BUILD_TIMEOUT,
+           "gate_min_gain": gate["min_gain"].default,
+           "gate_max_view_drop": gate["max_view_drop"].default,
+           "TRUSTED": geo_check.TRUSTED, "DEPTH_CAP": compare_mod.DEPTH_CAP,
+           "C_MIN": vw.C_MIN, "C_FULL": vw.C_FULL, "DEPTH_TOL": vw.DEPTH_TOL}
+    if backend == "vertex":
+        cfg = vertex_ai.config()
+        out |= {"vertex_thinking_level": cfg["thinking_level"],
+                "vertex_max_output_tokens": cfg["max_output_tokens"]}
+    return out
 
 
 def score(target_dir: Path, cand_dir: Path, weights=None, views=None, signal="both"):
@@ -245,6 +269,7 @@ class Agent:
         self.views_text = vlm.views_text(desc=view_desc)
         self.kind = "photos" if view_desc else "renders"   # judge / answer prompt wording
         self.sandboxed = sandboxed
+        self.longest = None                   # set for targets not in the 200-unit frame
         self.llm_seconds = 0.0
         self.calls = 0
         self.prompt_tokens = 0
@@ -271,7 +296,7 @@ class Agent:
         is told and the reply uses a repair slot.
         -> (status, attempts, transcript, change) with status "ok" | "failed" | "no_change" |
         "repeat_blocked" (the last reply was a blocked repeat)."""
-        messages = [{"role": "system", "content": vlm.SYSTEM},
+        messages = [{"role": "system", "content": vlm.system_prompt(self.longest)},
                     {"role": "user", "content": user_msg, "images": images}]
         transcript, change = [], (None, None)
         repeat = None
@@ -448,7 +473,7 @@ class Branch:
 
 
 def mask_fit_step(target_dir, cur, fit_dir, center, w, views, sig, note, sandboxed=False,
-                  bounds=mask_fit.SCALE_BOUNDS):
+                  bounds=mask_fit.SCALE_BOUNDS, depth_gain_scale=1.0):
     """--mask-fit: scale (per axis) and move the current program to best match the target's
     silhouettes (mask_fit.py), rebuild it and keep it if the geometric check passes.
     -> (fitted state or None, centre to build at from now on, log dict)"""
@@ -466,7 +491,8 @@ def mask_fit_step(target_dir, cur, fit_dir, center, w, views, sig, note, sandbox
         d.update(kept=False, reason=f"build failed: {err[-300:]}")
         return None, center, d
     new = score(target_dir, fit_dir, w, views, sig)
-    keep, geo_d = geo_accept(cur["report"], new["report"], w, signal=sig)
+    keep, geo_d = geo_accept(cur["report"], new["report"], w, signal=sig,
+                             depth_gain_scale=depth_gain_scale)
     d.update(kept=bool(keep), reason=None if keep else geo_d["reason"],
              after={"w_iou": new["w_iou"], "geo_score": new["geo_score"],
                     "iou3d": new["e3d"].get("iou3d")}, size=[round(x, 2) for x in new["size"]])
@@ -521,7 +547,8 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
                                              # the hull box can be 30x too thick (plates seen
                                              # from above), and the agent may not keep to it
                                              (0.02, 1.6) if opts.bbox_from == "masks"
-                                             else mask_fit.SCALE_BOUNDS)
+                                             else mask_fit.SCALE_BOUNDS,
+                                             depth_gain_scale=opts.depth_gain_scale)
         if fitted is not None:
             cur = fitted
             lo, hi = np.array(fitted["info"]["bbox_min"]), np.array(fitted["info"]["bbox_max"])
@@ -649,7 +676,8 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
             if opts.mask_fit:      # fit the candidate first: the check judges its shape
                 fitted, cand_center, fd = mask_fit_step(
                     target_dir, new, rd / "mask_fit", center, w, views, gsig,
-                    f"round {r}, before the check", agent.sandboxed)
+                    f"round {r}, before the check", agent.sandboxed,
+                    depth_gain_scale=opts.depth_gain_scale)
                 row["mask_fit"] = fd
                 print(f"  [{arm}] mask fit of round {r}'s edit: scale {fd['scale']}, silhouette "
                       f"IoU {fd['iou_before']:.3f} -> {fd['iou_after']:.3f}, "
@@ -657,7 +685,8 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
                 if fitted is not None:
                     new, fit_used = fitted, True
             base, base_round = br.anchor, br.anchor_round   # = cur unless on a branch
-            geo_keep, geo_d = geo_accept(base["report"], new["report"], w, signal=gsig)
+            geo_keep, geo_d = geo_accept(base["report"], new["report"], w, signal=gsig,
+                                         depth_gain_scale=opts.depth_gain_scale)
             a, b = base["e3d"].get("iou3d"), new["e3d"].get("iou3d")
             judge_d = None
             mode = spec["accept"]
@@ -850,7 +879,7 @@ def skip_part(part_out: Path, reason: str):
     print(f"  {reason}; skipping part", flush=True)
 
 
-def start_bbox(target: Path, rig: dict, bbox_from: str):
+def start_bbox(target: Path, rig: dict, bbox_from: str, v_offset=V_OFFSET):
     """The starting box. -> (lo, hi, source, notes); lo is None if nothing usable is found.
     masks: the silhouettes' visual hull. It is EMPTY when the cameras and masks contradict
     each other (on RealCAD test50, VGGT's cameras on 14 of 50 parts) and unbounded or
@@ -864,7 +893,7 @@ def start_bbox(target: Path, rig: dict, bbox_from: str):
             continue
         try:
             lo, hi = mask_fit.hull_bbox(target, rig) if src == "masks" \
-                else measure_bbox(target, rig)
+                else measure_bbox(target, rig, v_offset=v_offset)
         except Exception as e:  # noqa: BLE001 - try the next source
             notes.append(f"{src}: {type(e).__name__}: {str(e)[:120]}")
             continue
@@ -934,6 +963,15 @@ def main(argv=None):
                     help="what the geometric check uses, for both the agent's evidence and the "
                          "keep decision: silhouette + depth (both), silhouette only (mask) or "
                          "depth error only (depth; no per-view IoU guard)")
+    ap.add_argument("--fix-placement", action="store_true",
+                    help="back-project target depth at the row offset pyrender actually samples "
+                         f"({FIXED_V_OFFSET}, not the pixel centre), for the starting box, the "
+                         "centre every build is moved to, and the view weights. Off = every "
+                         "reported run (their builds sit ~0.25 units too high)")
+    ap.add_argument("--depth-gain-scale", type=float, default=1.0,
+                    help="with --geo-signal depth: multiply the keep threshold min_gain by this "
+                         "(the depth score moves less per edit). 1.0 = every reported run; "
+                         f"{DEPTH_GAIN_SCALE} matches main's share of inconclusive edits")
     ap.add_argument("--residual-view", default="split", choices=["split", "signed"],
                     help="geo/hybrid residual images: split = silhouette residual + |depth "
                          "error| grids (default); signed = one grid with the outline and the "
@@ -1027,8 +1065,10 @@ def main(argv=None):
          if k != "targets"} | {"arms": arms, "n_targets": len(targets),
                                "started": f"{datetime.datetime.now():%Y-%m-%d %H:%M}",
                                "prices": vertex_ai.prices() if args.backend == "vertex" else None,
+                               "settings": settings(args.backend),
                                "targets": {t.name: str(t) for t in targets}}, indent=2))
     print(f"run folder: {args.out}  (open README.md there)", flush=True)
+    v_off = FIXED_V_OFFSET if args.fix_placement else V_OFFSET   # depth sample row offset
     with report.Tee(args.out / "log.txt"):
         for target in targets:
             part_out = args.out / "parts" / target.name
@@ -1036,7 +1076,7 @@ def main(argv=None):
             (part_out / layout.INTERNAL / SKIPPED).unlink(missing_ok=True)
             try:                              # a bad target skips this part, not the run
                 rig = load_rig_for(target)    # photo targets bring their own cameras
-                lo, hi, bbox_src, tried = start_bbox(target, rig, args.bbox_from)
+                lo, hi, bbox_src, tried = start_bbox(target, rig, args.bbox_from, v_off)
                 (part_out / layout.INTERNAL / "bbox.json").write_text(json.dumps(
                     {"requested": args.bbox_from, "source": bbox_src, "tried": tried,
                      "lo": None if lo is None else lo.tolist(),
@@ -1048,12 +1088,15 @@ def main(argv=None):
                     print(f"  starting box from {bbox_src} ({'; '.join(tried)})", flush=True)
                 center = (lo + hi) / 2
                 target_img = render_grid(target)
-                weights = view_weights(target, rig)
+                weights = view_weights(target, rig, v_offset=v_off)
                 (part_out / layout.INTERNAL / "view_weights.json").write_text(
                     json.dumps(weights, indent=2))
                 agent = Agent(args.model, args.think, args.repairs, args.backend, args.sandbox,
                               json.loads(layout.info(target).read_text()).get("view_desc"))
                 agent.bbox_source = "hull" if bbox_src == "hull" else None
+                units = json.loads(layout.info(target).read_text()).get("units", "")
+                if "longest side 200" not in units:   # e.g. RealCAD: don't claim 200 units
+                    agent.longest = float((hi - lo).max())
                 print(f"{target.name}: measured bbox {np.round(hi - lo, 1).tolist()} units",
                       flush=True)
                 usage = {"start": agent.usage()}    # per-arm rows leave out the shared calls
@@ -1074,7 +1117,7 @@ def main(argv=None):
                     compare(target, init_dir, init_dir / layout.DIFF)
                     views = [progress.worst_view(init_dir)]
                     arm_img = render_grid(target, views=views)
-                    lo, hi = measure_bbox(target, rig, views)   # strict: this view's depth only
+                    lo, hi = measure_bbox(target, rig, views, v_off)   # strict: this view's depth only
                     (part_out / layout.INTERNAL / "views.json").write_text(json.dumps(
                         {"views": views, "rule": "worst view of the round-0 program",
                          "bbox_size_one_view": np.round(hi - lo, 1).tolist()}))

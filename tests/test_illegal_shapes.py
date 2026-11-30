@@ -143,3 +143,15 @@ def test_cli_exits_with_error_on_illegal_shape(tmp_path):
                         "--out", str(tmp_path / "out")], capture_output=True, text=True, cwd=ROOT)
     assert r.returncode == 1
     assert "fillet(20)" in r.stderr and "hint:" in r.stderr
+
+
+@pytest.mark.parametrize("body", ["raise SystemExit(0)", "import sys\nsys.exit(0)",
+                                  "result = cq.Workplane().box(1, 1, 1)\nraise SystemExit(0)"])
+def test_program_that_exits_is_a_failed_build(tmp_path, body):
+    """Audit C: SystemExit is not an Exception, so a program calling exit(0) used to end the
+    build with exit code 0 and no outputs. It must fail like any broken program."""
+    program = write_program(tmp_path, body)
+    r = subprocess.run([sys.executable, str(ROOT / "generate_solid.py"), str(program),
+                        "--out", str(tmp_path / "out")], capture_output=True, text=True, cwd=ROOT)
+    assert r.returncode == 1, r.stderr
+    assert "exit" in r.stderr and not (tmp_path / "out" / "solid.step").exists()

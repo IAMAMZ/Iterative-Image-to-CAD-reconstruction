@@ -156,3 +156,41 @@ def test_signed_residual_view_needs_depth(f360_target, tmp_path):
     with pytest.raises(SystemExit):
         refine.main([str(f360_target), "--backend", "echo", "--arm", "geo", "--residual-view",
                      "signed", "--geo-signal", "mask", "--out", str(tmp_path / "run")])
+
+
+def test_config_records_settings_and_new_flags_default_off(f360_target, tmp_path):
+    out, *_ = _echo_run(f360_target, tmp_path, rounds=1)
+    cfg = json.loads((out / "config.json").read_text())
+    assert cfg["fix_placement"] is False and cfg["depth_gain_scale"] == 1.0
+    s = cfg["settings"]
+    assert s["gate_min_gain"] == 1e-3 and s["gate_max_view_drop"] == 0.05
+    for k in ("BENEFIT", "TEMPERATURE", "BUILD_TIMEOUT", "DEPTH_CAP", "C_MIN", "DEPTH_TOL"):
+        assert k in s
+
+
+def test_fix_placement_and_depth_gain_scale_run(f360_target, tmp_path):
+    """The opt-in fixes: the starting box (and so every build's centre) moves down, and the
+    depth gate logs the scaled threshold."""
+    import view_weights as vw
+    from rig import load_rig
+    out, part, rows, _ = _echo_run(f360_target, tmp_path, "--fix-placement", "--geo-signal",
+                                   "depth", "--depth-gain-scale", "0.3", rounds=2)
+    lo0, hi0 = vw.measure_bbox(f360_target, load_rig())
+    lo1, hi1 = vw.measure_bbox(f360_target, load_rig(), v_offset=vw.FIXED_V_OFFSET)
+    assert (lo1 + hi1)[2] < (lo0 + hi0)[2]                      # the box centre moves down
+    built = [r for r in rows[1:] if r["status"] == "ok"]
+    assert built
+    for r in built:
+        geo = json.loads((part / "geo" / r["dir"] / "conversation.json").read_text())["decision"]["geo"]
+        assert geo["signal"] == "depth" and abs(geo["min_gain"] - 3e-4) < 1e-12
+    assert json.loads((out / "config.json").read_text())["fix_placement"] is True
+
+
+def test_open_solid_edit_counts_as_bad():
+    """summarize_runs agrees with final_eval's rule (a): an edit that builds an open solid
+    (no IoU) is harmful, not neutral; a failed build stays neutral (nothing was kept)."""
+    from summarize_runs import outcome
+    assert outcome({"status": "ok", "iou3d": None, "verdict": None}) == "bad"
+    assert outcome({"status": "failed", "iou3d": None, "verdict": None}) == "neutral"
+    assert outcome({"status": "ok", "iou3d": 0.5, "verdict": "neutral"}) == "neutral"
+    assert outcome({"status": "ok", "iou3d": 0.9, "verdict": "beneficial"}) == "good"

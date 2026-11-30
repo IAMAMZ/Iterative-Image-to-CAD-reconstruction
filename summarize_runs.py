@@ -169,6 +169,11 @@ def med_iqr(xs):
 
 
 def outcome(e):
+    """good / bad / neutral by the hidden 3D IoU. A built edit whose solid has no IoU (open)
+    is "bad", as final_eval's rule (a) scores such a solid 0 (it used to count as neutral)."""
+    if e.get("verdict") is None and e.get("status") == "ok" and "iou3d" in e \
+            and e["iou3d"] is None:
+        return "bad"
     return {"beneficial": "good", "harmful": "bad"}.get(e.get("verdict"), "neutral")
 
 
