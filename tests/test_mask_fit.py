@@ -60,3 +60,28 @@ def test_hull_bbox_bounds_the_part(boxes):
     assert np.all(size >= np.array([40, 20, 10]) * 0.97)          # contains the part
     assert np.all(size[:2] <= np.array([40, 20]) * 1.2)            # tight across
     assert ((lo + hi) / 2)[:2] == pytest.approx([0, 0], abs=1.0)
+
+
+def test_fit_keeps_the_thickness(boxes):
+    """Seen from 45 deg above, 'thicker and lower' barely changes the silhouettes. With the
+    candidate rasterised straight at the fit resolution, or a scale+centre search, the 10-unit
+    plate came out 5-13 % too thick; the face search on matched silhouettes keeps it."""
+    tmp, rig, norm = boxes
+    f = mask_fit.fit(tmp / "target", tmp / "cand")
+    assert f["scale"][2] == pytest.approx(1.0, abs=0.03)
+    assert f["move"][2] == pytest.approx(0.0, abs=0.3)
+    assert f["iou_after"] > 0.985
+
+
+def test_depth_only_render_gives_the_same_masks():
+    """mask_fit renders depth only (no lights, no colour read-back): same masks and depth."""
+    import trimesh
+    from cq_render import CQRenderer
+    from rig import load_rig, render_rig
+    rig = load_rig()
+    m = trimesh.creation.cylinder(0.4, 0.6, sections=48)
+    with CQRenderer(128, 128) as r:
+        a, b = render_rig(r, m, rig), render_rig(r, m, rig, depth_only=True)
+    for n in a:
+        assert b[n][0] is None
+        assert np.array_equal(a[n][1], b[n][1]) and np.array_equal(a[n][2], b[n][2])

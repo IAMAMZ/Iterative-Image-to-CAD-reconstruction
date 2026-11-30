@@ -29,5 +29,9 @@ pdfs/
 # local secrets / per-user config
 .env
 
-# run_b.sh lane logs
+# run_b.sh / run_realcad.sh lane logs
 logs/
+
+# working notes and internal docs
+docs/
+.DS_Store

@@ -154,3 +154,28 @@ def test_gate_off_feedback_reports_the_last_edit(f360_target, tmp_path):
         if prev["status"] == "ok" and r["round"] in prompts:
             assert "every edit is kept in this run" in prompts[r["round"]]
             assert re.search(r"geometric check would have (kept|rejected) it", prompts[r["round"]])
+
+
+def test_gate_off_judge_arm_runs_blind_to_the_checker(f360_target, tmp_path):
+    """E1b (`--arm premise --gate off`): the VLM loops on its own. It used to crash (no judge
+    verdict to read) and, once past that, would have been told the geometric check's verdict
+    and score. Every built edit is kept, no judge is asked, and the checker stays silent."""
+    init = tmp_path / "init"
+    init.mkdir(parents=True)
+    name = f360_target.name
+    (init / f"{name}.py").write_text(to_refine_program(
+        (ROOT / "cadrille" / "work_dirs" / "f360_rl_test" / "py" / f"{name}.py").read_text()))
+    out = tmp_path / "run"
+    refine.main([str(f360_target), "--init", str(init), "--backend", "echo", "--arm", "premise",
+                 "--gate", "off", "--feedback", "text", "--rounds", "3", "--out", str(out)])
+    part = out / "parts" / name / "premise"
+    rows = [json.loads(l) for l in (part / "log.jsonl").read_text().splitlines()]
+    built = [r for r in rows[1:] if r["status"] == "ok"]
+    assert built and all(r["accepted"] for r in built)
+    assert all(r["vlm_decision"] is None for r in built)          # no judge call
+    prompts = [json.loads((part / r["dir"] / "conversation.json").read_text())["prompt"]
+               for r in rows[1:] if r.get("dir") and r["status"] != "stopped"]
+    assert any("every edit is kept in this run" in p for p in prompts)
+    for p in prompts:
+        low = p.lower()
+        assert "geometric check" not in low and "geometric score" not in low
