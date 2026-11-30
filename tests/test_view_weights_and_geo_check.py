@@ -96,6 +96,19 @@ def test_depth_signal_has_no_iou_guard():
     assert d["signal"] == "depth" and d["worst_view"] == "b"
 
 
+def test_depth_gain_scale_is_opt_in():
+    """Default = the threshold every reported run used; the opt-in scale only affects depth."""
+    from geo_check import DEPTH_GAIN_SCALE
+    cur = {"views": {"a": _rep(0.9, 0.05)["views"]["a"]}}
+    new = {"views": {"a": _rep(0.9, 0.0495)["views"]["a"]}}   # depth error -0.0005
+    keep, d = geo_accept(cur, new, signal="depth")
+    assert not keep and d["inconclusive"] and d["min_gain"] == pytest.approx(1e-3)
+    keep, d = geo_accept(cur, new, signal="depth", depth_gain_scale=DEPTH_GAIN_SCALE)
+    assert keep and d["min_gain"] == pytest.approx(3e-4)
+    keep, b = geo_accept(cur, new, depth_gain_scale=DEPTH_GAIN_SCALE)   # "both": unscaled
+    assert not keep and b["inconclusive"] and b["min_gain"] == pytest.approx(1e-3)
+
+
 def test_residual_table_shows_only_the_active_signal():
     from geo_check import residual_table
     rep = _rep(0.9, 0.02)

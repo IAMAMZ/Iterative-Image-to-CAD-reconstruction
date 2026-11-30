@@ -14,6 +14,12 @@ import numpy as np
 
 TRUSTED = 0.5   # views with a weight below this are ignored by the per-view drop guard
 SIGNALS = ("both", "mask", "depth")
+# Recommended `depth_gain_scale` for signal "depth" (refine.py --depth-gain-scale). The depth
+# score -depth_err moves less per edit than "both" (= IoU - depth_err): recomputing both gates
+# on all 1,343 built edits of the A runs, the depth gain is 0.17x the combined one (median,
+# IQR 0.11-0.38), and min_gain x 0.3 makes the depth gate call as many edits inconclusive as
+# main's (11.8% vs 11.4%). Default 1.0 = what every reported run used (abl_depth_only too).
+DEPTH_GAIN_SCALE = 0.3
 
 
 def restrict(report, views):
@@ -70,11 +76,15 @@ def _view_change(cur_m, new_m, signal):
     return new_m["iou"] - cur_m["iou"]
 
 
-def geo_accept(cur, new, weights=None, min_gain=1e-3, max_view_drop=0.05, signal="both"):
+def geo_accept(cur, new, weights=None, min_gain=1e-3, max_view_drop=0.05, signal="both",
+               depth_gain_scale=1.0):
     """Keep an edit only if the weighted score improves by more than min_gain and (unless
-    signal == "depth") no trusted view's IoU drops by more than max_view_drop.
+    signal == "depth") no trusted view's IoU drops by more than max_view_drop. For signal
+    "depth", min_gain is multiplied by depth_gain_scale (see DEPTH_GAIN_SCALE).
     -> (keep, details); details["inconclusive"] is True when |gain| <= min_gain;
     worst_view / worst_view_drop are in IoU, or in depth error for signal "depth"."""
+    if signal == "depth":
+        min_gain = min_gain * depth_gain_scale
     gain = geo_score(new, weights, signal=signal) - geo_score(cur, weights, signal=signal)
     views = [v for v in cur["views"]
              if weights is None or float(weights.get(v, 1.0)) >= TRUSTED]

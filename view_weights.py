@@ -31,18 +31,26 @@ from rig import cam_K, load_rig_for
 # c ~ 0.65-0.92 for that view only (measured on Fusion360 parts), so map 0.6..0.98 -> 0..1
 C_MIN, C_FULL = 0.6, 0.98
 DEPTH_TOL = 0.03       # normalised units (unit bounding sphere)
+# Where in a pixel the depth map's value is sampled, along image rows. 0.5 (the pixel centre)
+# is what every reported run assumed. pyrender renders into a 4x multisampled buffer and
+# copies depth with GL_NEAREST, which keeps one sample, not the centre: on Linux/EGL the
+# back-projected top surface lands on the GT at 0.875 (top-of-box error +0.16 -> +0.001 units
+# on the 36 ablation parts). refine.py --fix-placement uses FIXED_V_OFFSET.
+V_OFFSET = 0.5
+FIXED_V_OFFSET = 0.875
 MAX_POINTS = 4000      # per view, subsampled for speed
 CACHE = "view_weights.json"
 
 
 # ------------------------------------------------------------------ geometry
-def backproject(depth: np.ndarray, cam: dict, K) -> np.ndarray:
-    """Foreground pixels of one depth map -> Nx3 points in the normalised world frame."""
+def backproject(depth: np.ndarray, cam: dict, K, v_offset=V_OFFSET) -> np.ndarray:
+    """Foreground pixels of one depth map -> Nx3 points in the normalised world frame.
+    v_offset: where along the row each depth value was sampled (see V_OFFSET)."""
     K = np.asarray(K)
     v, u = np.nonzero(depth > 0)
     z = depth[v, u].astype(np.float64)
     x = (u + 0.5 - K[0, 2]) / K[0, 0] * z
-    y = -(v + 0.5 - K[1, 2]) / K[1, 1] * z          # image down -> camera -y (OpenGL)
+    y = -(v + v_offset - K[1, 2]) / K[1, 1] * z     # image down -> camera -y (OpenGL)
     P = np.asarray(cam["pose_c2w"], np.float64)
     with np.errstate(all="ignore"):  # spurious matmul warnings from macOS Accelerate
         return np.stack([x, y, -z], 1) @ P[:3, :3].T + P[:3, 3]
@@ -74,7 +82,7 @@ def _rejected(pts, depth_u, near_u, cam_u, K):
     return float(1.0 - ok.mean())
 
 
-def measure_bbox(target_dir: Path, rig: dict, views=None):
+def measure_bbox(target_dir: Path, rig: dict, views=None, v_offset=V_OFFSET):
     """Bounding box (target units) of the target from its depth maps and the calibrated
     cameras: back-project every foreground pixel of every view (or only `views`). Uses no 3D
     model. From one view it covers only the visible surfaces, so it is a lower bound."""
@@ -82,7 +90,7 @@ def measure_bbox(target_dir: Path, rig: dict, views=None):
     center = np.array(info["normalization"]["center"])
     scale = info["normalization"]["scale"]
     depth = np.load(layout.depth(target_dir))
-    pts = np.concatenate([backproject(depth[c["name"]], c, cam_K(c, rig))
+    pts = np.concatenate([backproject(depth[c["name"]], c, cam_K(c, rig), v_offset)
                           for c in rig["cameras"] if c["name"] in depth.files
                           and (views is None or c["name"] in views)])
     pts = pts / scale + center                              # normalised -> target units
@@ -90,14 +98,14 @@ def measure_bbox(target_dir: Path, rig: dict, views=None):
 
 
 # ------------------------------------------------------------------ weights
-def consistency(depths: dict, rig: dict, seed=0) -> dict:
+def consistency(depths: dict, rig: dict, seed=0, v_offset=V_OFFSET) -> dict:
     """{view: depth map} -> {view: c_v in [0, 1]}."""
     rng = np.random.default_rng(seed)
     cams = {c["name"]: c for c in rig["cameras"] if c["name"] in depths}
     names = list(cams)
     pts, near = {}, {}
     for n in names:
-        p = backproject(depths[n], cams[n], cam_K(cams[n], rig))
+        p = backproject(depths[n], cams[n], cam_K(cams[n], rig), v_offset)
         if len(p) > MAX_POINTS:
             p = p[rng.choice(len(p), MAX_POINTS, replace=False)]
         pts[n] = p
@@ -127,15 +135,18 @@ def to_weights(cons: dict) -> dict:
     return {v: float(np.clip((c - C_MIN) / (C_FULL - C_MIN), 0.0, 1.0)) for v, c in cons.items()}
 
 
-def view_weights(target_dir: Path, rig: dict | None = None, cache=True) -> dict:
-    """Per-view weights of a target dir, cached in <target>/internal/view_weights.json."""
+def view_weights(target_dir: Path, rig: dict | None = None, cache=True,
+                 v_offset=V_OFFSET) -> dict:
+    """Per-view weights of a target dir, cached in <target>/internal/view_weights.json
+    (the default offset only, so the caches every reported run read stay as they are)."""
     target_dir = Path(target_dir)
     f = layout.internal(target_dir, CACHE)
+    cache = cache and v_offset == V_OFFSET
     if cache and f.exists():
         return json.loads(f.read_text())["weights"]
     rig = rig or load_rig_for(target_dir)
     depth = np.load(layout.depth(target_dir))
-    cons = consistency({k: depth[k] for k in depth.files}, rig)
+    cons = consistency({k: depth[k] for k in depth.files}, rig, v_offset=v_offset)
     w = to_weights(cons)
     if cache:
         f.parent.mkdir(exist_ok=True)
