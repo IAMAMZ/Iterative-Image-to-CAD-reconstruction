@@ -166,7 +166,7 @@ def scores_md(part, part_dir, target, arms, rows, finals, init_iou, cfg):
             folder = f"`{a}/{r['dir']}`" if r.get("dir") else ""
             lines.append(f"| {r['round']} | {folder} | {_cell(change)[:220]} | {iou} | "
                          f"{_f(r.get('w_iou'))} | {check} | {judge} | {qa} |")
-    (part_dir / "scores.md").write_text("\n".join(lines) + "\n")
+    (part_dir / "scores.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 # ------------------------------------------------------------------ run pages
@@ -241,7 +241,7 @@ def results_md(root, cfg, summary, parts, arms, init_iou, finals):
               "what it did to 3D IoU)",
               "- `results/summary.json`: everything in the tables above and more "
               "(see `summarize_runs.py`)"]
-    (root / "results.md").write_text("\n".join(lines) + "\n")
+    (root / "results.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def readme_md(root, cfg, summary, parts, arms, finals, finished):
@@ -305,7 +305,7 @@ def readme_md(root, cfg, summary, parts, arms, finals, finished):
         "- **arms** in this run:",
         *[f"  - `{a}`: {ARM_TEXT.get(a, '')}" for a in arms],
         "", "Rebuild these pages: `uv run python report.py " + str(root) + "`"]
-    (root / "README.md").write_text("\n".join(lines) + "\n")
+    (root / "README.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def write(root: Path, finished=False):
