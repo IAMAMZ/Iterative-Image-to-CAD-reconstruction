@@ -50,7 +50,12 @@ def test_renderer_failure_is_retried_not_sent_to_the_model(monkeypatch, tmp_path
 
     def fake_run(cmd, **kw):
         calls.append(cmd)
-        return subprocess.CompletedProcess(cmd, codes[len(calls) - 1], "", "[RENDER ] IndexError")
+        code = codes[len(calls) - 1]
+        if code == 0:                 # a real successful build writes the solid and info.json
+            (tmp_path / "c" / "solid.stl").write_text("")
+            refine.layout.info(tmp_path / "c").parent.mkdir(parents=True, exist_ok=True)
+            refine.layout.info(tmp_path / "c").write_text("{}")
+        return subprocess.CompletedProcess(cmd, code, "", "[RENDER ] IndexError")
 
     monkeypatch.setattr(refine.subprocess, "run", fake_run)
     monkeypatch.setattr(refine.time, "sleep", waits.append)

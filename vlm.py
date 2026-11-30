@@ -38,15 +38,16 @@ def _ollama(messages, model, think, temperature, num_ctx, max_tokens, deadline):
 
 
 _NUM = re.compile(r"(?<![\w.])(\d+\.?\d*)(?![\w.])")
+ECHO_NO_CHANGE_P = 0.1    # chance the echo agent answers NO_CHANGE to an edit request
 
 
 def _echo(messages, model, think, temperature, num_ctx, max_tokens, deadline):
-    """Deterministic fake agent (seeded by the conversation) for tests and dry runs."""
+    """Deterministic fake agent (seeded by the conversation text) for tests and dry runs.
+    Not by the image bytes: GPU colour renders can differ by 1 LSB between runs, which made
+    the echo answers, and the tests built on them, flaky. New renders still change the text
+    (scores, tables), so each round still gets a new answer."""
     last = messages[-1]["content"]
     h = hashlib.sha1("".join(m["content"] for m in messages).encode())
-    for m in messages:                        # images too, so new renders give new answers
-        for im in m.get("images") or []:
-            h.update(im)
     seed = int(h.hexdigest()[:8], 16)
     rng = random.Random(seed)
     if "KEEP A" in last and "KEEP B" in last:
@@ -70,7 +71,7 @@ def _echo(messages, model, think, temperature, num_ctx, max_tokens, deadline):
         if code is None:
             text = ("CHANGE: structural - start from a block.\n```python\nimport cadquery as cq\n"
                     "result = cq.Workplane('XY').box(100, 60, 20)\n```")
-        elif rng.random() < 0.1:
+        elif rng.random() < ECHO_NO_CHANGE_P:
             text = "NO_CHANGE"
         else:
             nums = list(_NUM.finditer(code))
@@ -142,7 +143,10 @@ def check_code(src: str) -> str | None:
 def parse_change(text: str):
     """-> ("no_change", None) | (tag, sentence) | (None, None). Tag is structural,
     dimensional or positional (CADCodeVerify's feedback types)."""
-    if re.match(r"^\s*NO_CHANGE\b", text) and extract_code(text) is None:
+    # NO_CHANGE at the start, or alone on a line after some reasoning (it used to count only
+    # at the very start, and a reply that explained first then cost a repair slot)
+    if (re.match(r"^\s*NO_CHANGE\b", text) or re.search(r"(?m)^[\s*`]*NO_CHANGE[\s*`.]*$", text)) \
+            and extract_code(text) is None:
         return "no_change", None
     m = re.search(r"CHANGE:\s*\**\s*(structural|dimensional|positional)\**\s*[-:—–]*\s*(.*)",
                   text, re.I)
@@ -156,7 +160,7 @@ SYSTEM = """You are a CAD engineer. You write and edit CadQuery (Python) program
 rebuild a mechanical part from pictures of it.
 
 Rules for every program you write:
-- Lengths are in the part's own units (the part's longest side is about 200 units). Z is up.
+- Lengths are in the part's own units ({SIZE_NOTE}). Z is up.
 - Start with `import cadquery as cq` (you may also `import math`; nothing else).
 - Assign the final single solid to a variable named `result`.
 - Reply with exactly one ```python code block containing the whole program. It must run on \
@@ -177,6 +181,19 @@ Coordinate frames of the workplanes:
 - cq.Workplane("YZ"): local x = +Y, local y = +Z, extrudes towards +X.
 - cq.Workplane("XY", origin=(x, y, z)) moves the workplane's origin.
 """
+SIZE_NOTE_200 = "the part's longest side is about 200 units"   # Fusion360 / cadrille frame
+SYSTEM_TEMPLATE = SYSTEM
+SYSTEM = SYSTEM_TEMPLATE.replace("{SIZE_NOTE}", SIZE_NOTE_200)   # what every reported run saw
+
+
+def system_prompt(longest=None):
+    """The system prompt. longest: the target's measured longest side, for targets not in
+    the 200-unit frame (RealCAD); None keeps the Fusion360 wording, unchanged."""
+    if longest is None:
+        return SYSTEM
+    return SYSTEM_TEMPLATE.replace("{SIZE_NOTE}",
+                                   f"the part's longest side is about {float(longest):.3g} units")
+
 
 VIEW_DESC = {   # rig.py cameras, in grid order
     "top_front": "from the front (-Y side), above; image right = +X",

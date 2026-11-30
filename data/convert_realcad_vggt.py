@@ -143,6 +143,10 @@ def convert_part(pid, pred, crop, split, elev_prior=None):
     # the rig turned the part on the table under a fixed camera: views should share one elevation
     quality["flag"] = ("inconsistent_views" if len(views) >= 2 and el.std() >= 5 else
                        "symmetric_or_single_view" if degenerate or len(views) < 2 else "ok")
+    # the rig turns the part a quarter turn between photos. "ok" above checks the elevation
+    # spread only; 8 of the 27 "ok" test50 parts have a step more than 30 deg off 90 (audit
+    # B4). Reported here, not folded into "flag", so existing targets and analyses keep theirs.
+    quality["turn_steps_ok"] = bool(steps) and all(abs(x - 90) <= 30 for x in steps)
     rec = {"id": pid, "split": split, "source": "VGGT-1B on the 4 photos cut out by their SAM 3 masks (no CAD, no GT)",
            "frame": "object frame from the prediction: +Z = axis the part was turned about (table normal, camera above), "
                     "+X = towards the first kept camera, origin = bbox centre of the fused point cloud, unit bounding "
