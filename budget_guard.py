@@ -11,7 +11,8 @@ own prices) and stops a config's refine.py processes when
   - all matched configs together have spent more than --total-cap USD (stops them all).
 A stopped config's folders stay as they are; check_runs.py prints the rerun command.
 
-    uv run python budget_guard.py --glob 'runs/*_abl_*' --cap 35 --max-per-part 1.2 \\
+    uv run python budget_guard.py --glob 'runs/*_abl_*' --parts data/fusion360/ablation.txt \\
+        --cap 35 --max-per-part 1.2 \\
         --total-cap 50 > logs/budget_guard.log 2>&1 &
 
 Never calls a model. Exits when every matched config has finished or been stopped.
@@ -53,7 +54,9 @@ def stop(base: str) -> None:
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--glob", required=True, help="run folders, as for check_runs.py")
-    ap.add_argument("--parts", type=Path, default=check_runs.ROOT / "data/fusion360/ablation.txt")
+    ap.add_argument("--parts", type=Path, required=True,
+                    help="the runs' part list (e.g. data/realcad/test50_eval.txt). Required: a "
+                         "wrong list matches no part and every config reads $0.00")
     ap.add_argument("--cap", type=float, default=None, help="USD per config")
     ap.add_argument("--total-cap", type=float, default=None, help="USD over all matched configs")
     ap.add_argument("--max-per-part", type=float, default=None, help="USD per finished part")

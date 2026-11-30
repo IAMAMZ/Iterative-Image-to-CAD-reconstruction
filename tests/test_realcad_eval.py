@@ -15,8 +15,9 @@ import realcad_eval as re_
 ROOT = Path(__file__).resolve().parents[1]
 TGT = ROOT / "data" / "generated" / "targets"
 MESH = ROOT / "data" / "realcad" / "test50" / "meshes" / "00017363.stl"   # tracked in git
-needs_targets = pytest.mark.skipif(not (TGT / "realcad_test50" / "00017363").exists(),
-                                   reason="build the targets: data/realcad_targets.py")
+needs_targets = pytest.mark.skipif(
+    not all((TGT / s / "00017363").exists() for s in ("realcad_test50", "realcad_test50_gt")),
+    reason="build both target splits: data/realcad_targets.py (realcad_test50 and _gt)")
 
 
 def test_protocol_helpers_match_cadrille():
@@ -387,6 +388,7 @@ def test_repair_leaves_a_real_hole_open(tmp_path):
     assert re_.repaired(holed, None)[0] is None                       # no CAD solid: keeps 0
 
 
+@needs_targets
 @needs_targets
 def test_score_candidate_repairs_only_with_the_flag(tmp_path):
     t = TGT / "realcad_test50_gt" / "00017363"
