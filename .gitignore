@@ -24,7 +24,7 @@ archive/*
 !archive/procedural/
 
 # papers / proposal (not redistributed)
-pdfs/
+priv/
 
 # local secrets / per-user config
 .env

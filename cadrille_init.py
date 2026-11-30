@@ -137,7 +137,7 @@ def build_mesh(src: str, work: Path, sandboxed=False):
 
 
 def convert(args):
-    from rig import load_rig
+    from rig import load_rig_for
     src_dir = cadrille_run(args.tag) / "py"
     if not src_dir.is_dir():          # SFT outputs were moved to the git-ignored archive/
         raise SystemExit(f"{src_dir} not found: only the RL outputs are in the repo "
@@ -148,7 +148,6 @@ def convert(args):
         (cadrille_run(args.tag) / "scores.json").read_text())}
     parts = [p.name for p in sorted(args.targets.iterdir()) if layout.info(p).exists()]
     parts = parts[:args.limit]
-    rig = load_rig()
     log = {"tag": args.tag, "placement": not args.no_placement, "parts": {}}
     for part in parts:
         rec = {"cadrille": scores.get(part)}
@@ -162,6 +161,7 @@ def convert(args):
                 rec["error"] = err             # invalid cadrille program (counts towards IR)
             else:
                 if not args.no_placement:
+                    rig = load_rig_for(args.targets / part)   # photo targets: their own cameras
                     w = view_weights(args.targets / part, rig)
                     s, fs, f1 = fit_scale(mesh, args.targets / part, rig, w)
                     apply = abs(s - 1) > 0.005 and fs > f1 + 1e-3

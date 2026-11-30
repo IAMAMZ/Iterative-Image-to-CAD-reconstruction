@@ -41,3 +41,19 @@ def test_echo_backend_edits_the_program():
 
 def test_repair_prompt_carries_the_error():
     assert "NameError: name 'w0'" in vlm.repair_prompt("NameError: name 'w0' is not defined")
+
+
+def test_system_prompt_size_line():
+    """Fusion360 keeps the exact wording every reported run saw; other targets get their
+    measured size instead of a false "about 200 units"."""
+    assert vlm.system_prompt() == vlm.SYSTEM and "about 200 units" in vlm.SYSTEM
+    p = vlm.system_prompt(98.7)
+    assert "about 98.7 units" in p and "200 units" not in p and "{SIZE_NOTE}" not in p
+
+
+def test_no_change_after_reasoning():
+    assert vlm.parse_change("The program matches all views.\n\nNO_CHANGE") == ("no_change", None)
+    assert vlm.parse_change("Looks right.\n**NO_CHANGE**") == ("no_change", None)
+    # a mention inside a sentence is not the answer, and code always wins
+    assert vlm.parse_change("I won't answer NO_CHANGE here.")[0] != "no_change"
+    assert vlm.parse_change("NO_CHANGE\n```python\nresult = 1\n```")[0] != "no_change"

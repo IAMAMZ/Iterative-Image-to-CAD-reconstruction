@@ -156,7 +156,7 @@ def test_gate_off_feedback_reports_the_last_edit(f360_target, tmp_path):
             assert re.search(r"geometric check would have (kept|rejected) it", prompts[r["round"]])
 
 
-def test_gate_off_judge_arm_runs_blind_to_the_checker(f360_target, tmp_path):
+def test_gate_off_judge_arm_runs_blind_to_the_checker(f360_target, tmp_path, monkeypatch):
     """E1b (`--arm premise --gate off`): the VLM loops on its own. It used to crash (no judge
     verdict to read) and, once past that, would have been told the geometric check's verdict
     and score. Every built edit is kept, no judge is asked, and the checker stays silent."""
@@ -166,6 +166,7 @@ def test_gate_off_judge_arm_runs_blind_to_the_checker(f360_target, tmp_path):
     (init / f"{name}.py").write_text(to_refine_program(
         (ROOT / "cadrille" / "work_dirs" / "f360_rl_test" / "py" / f"{name}.py").read_text()))
     out = tmp_path / "run"
+    monkeypatch.setattr(vlm, "ECHO_NO_CHANGE_P", 0.0)   # the test needs built edits
     refine.main([str(f360_target), "--init", str(init), "--backend", "echo", "--arm", "premise",
                  "--gate", "off", "--feedback", "text", "--rounds", "3", "--out", str(out)])
     part = out / "parts" / name / "premise"

@@ -13,7 +13,9 @@ For every config (a run folder plus its `_part2`, `_part3` ... folders) and ever
   * IoU rule (a): a final program whose IoU cannot be computed (an open, non-watertight
     solid, or a failed boolean) scores IoU 0, counted as a failure. Chamfer is still
     reported for it, since it only needs surface samples.
-  * parts whose GT mesh itself is open (not watertight) get no IoU at all (it would measure
+  * IoU uses exact mesh booleans, or ray casting when a closed mesh defeats them
+    (eval3d.overlap; the row's iou_method says which).
+  * parts whose GT mesh itself is open (has boundary edges) get no IoU at all (it would measure
     the GT's defect, not the method); they still count for Chamfer.
   * a part with no result.json is "missing" (crashed / never ran): rerun it as _partN
     (check_runs.py prints the command); it is left out, with a warning.
@@ -93,15 +95,18 @@ def score(job):
     row = {"config": cfg, "part": part, "run": Path(run_dir).name, "final": final.name,
            "stop": res.get("stop"), "rounds_run": res.get("rounds_run"),
            "logged_iou3d": res.get("iou3d"), "logged_chamfer_x1000": res.get("chamfer_x1000")}
-    gt_closed = trimesh.load(tgt / "gt.stl", force="mesh").is_watertight
+    gt_closed = cand_closed = False
+    m = {}
     try:
-        cand_closed = trimesh.load(final / "solid.stl", force="mesh").is_watertight
+        # closed = no boundary edges; a solid touching itself along an edge is still closed
+        gt_closed = eval3d.is_closed(trimesh.load(tgt / "gt.stl", force="mesh"))
+        cand_closed = eval3d.is_closed(trimesh.load(final / "solid.stl", force="mesh"))
         m = eval3d.evaluate(tgt, final)
     except Exception as e:  # noqa: BLE001 - one bad part must not stop the evaluation
-        cand_closed, m = False, {}
         row["note"] = f"evaluate failed: {type(e).__name__}: {e}"[:200]
     row.update({k: m.get(k) for k in METRICS})
-    row.update(gt_watertight=gt_closed, final_watertight=cand_closed)
+    row.update(gt_watertight=gt_closed, final_watertight=cand_closed,
+               iou_method=m.get("iou_method"))
     if not gt_closed:
         row["iou_rule"] = "gt_open"           # no IoU: the GT is broken, not the method
         row["iou3d_scored"] = None
@@ -169,7 +174,7 @@ def main():
 
     args.out.mkdir(parents=True, exist_ok=True)
     cols = ["config", "part", "run", "final", "stop", "rounds_run", "iou_rule", "iou3d_scored",
-            *METRICS, "gt_watertight", "final_watertight", "logged_iou3d",
+            *METRICS, "iou_method", "gt_watertight", "final_watertight", "logged_iou3d",
             "logged_chamfer_x1000", "note"]
     with open(args.out / "final_eval.csv", "w", newline="") as f:
         w = csv.DictWriter(f, cols, extrasaction="ignore")

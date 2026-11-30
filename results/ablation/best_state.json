@@ -1,0 +1,602 @@
+[
+ {
+  "config": "abl_no_gate/geo",
+  "part": "22447_4062c6cb_0011",
+  "final": 0.9687309368784466,
+  "best": 0.964931188980002
+ },
+ {
+  "config": "abl_no_gate/geo",
+  "part": "77686_d2bfddf4_0000",
+  "final": 0.6872605396779407,
+  "best": 0.7035695449488176
+ },
+ {
+  "config": "abl_no_gate/geo",
+  "part": "119553_c436b288_0013",
+  "final": 0.9877932049668886,
+  "best": 0.9839741777028637
+ },
+ {
+  "config": "abl_no_gate/geo",
+  "part": "21604_520e1ae2_0009",
+  "final": 0.9761546540715605,
+  "best": 0.9613027901770234
+ },
+ {
+  "config": "abl_no_gate/geo",
+  "part": "22624_7af10d7d_0008",
+  "final": 0.7255780293839387,
+  "best": 0.7322154729960196
+ },
+ {
+  "config": "abl_no_gate/geo",
+  "part": "23573_ec33e368_0000",
+  "final": 0.7272915189914098,
+  "best": 0.7420240807778574
+ },
+ {
+  "config": "abl_no_gate/geo",
+  "part": "24849_f328b6fc_0001",
+  "final": 0.3414123885125219,
+  "best": 0.6011213166384456
+ },
+ {
+  "config": "abl_no_gate/geo",
+  "part": "25199_d7aff7a5_0014",
+  "final": 0.7136362513841565,
+  "best": 0.8642992789082271
+ },
+ {
+  "config": "abl_no_gate/geo",
+  "part": "25284_3364996e_0000",
+  "final": 0.6751602040429246,
+  "best": 0.6980872133318484
+ },
+ {
+  "config": "abl_no_gate/geo",
+  "part": "30435_c97330d2_0012",
+  "final": 0.6228297920241428,
+  "best": 0.6431713012825768
+ },
+ {
+  "config": "abl_no_gate/geo",
+  "part": "37040_ecbcd25e_0033",
+  "final": 0.4164642161232221,
+  "best": 0.8610799669323006
+ },
+ {
+  "config": "abl_no_gate/geo",
+  "part": "37377_90529181_0005",
+  "final": 0.26967025717975746,
+  "best": 0.2679116996027418
+ },
+ {
+  "config": "abl_no_gate/geo",
+  "part": "38675_6e07d74b_0004",
+  "final": 0.25417615441018526,
+  "best": 0.570907295464639
+ },
+ {
+  "config": "abl_no_gate/geo",
+  "part": "40887_454ffc48_0014",
+  "final": 0.9887331266442683,
+  "best": 0.9886655144314659
+ },
+ {
+  "config": "abl_no_gate/geo",
+  "part": "41501_b627682a_0007",
+  "final": 0.8603672812473215,
+  "best": 0.8603672812473215
+ },
+ {
+  "config": "abl_no_gate/geo",
+  "part": "43529_4804941b_0002",
+  "final": 0.6959614976358616,
+  "best": 0.7180872690793219
+ },
+ {
+  "config": "abl_no_gate/geo",
+  "part": "51736_e8b2b138_0010",
+  "final": 0.929040172262229,
+  "best": 0.9502663676142105
+ },
+ {
+  "config": "abl_no_gate/geo",
+  "part": "51777_87ff5835_0004",
+  "final": 0.9460291342574355,
+  "best": 0.9460291342574355
+ },
+ {
+  "config": "abl_no_gate/geo",
+  "part": "54360_db08c779_0014",
+  "final": 0.8553715662072517,
+  "best": 0.8630667593596145
+ },
+ {
+  "config": "abl_no_gate/geo",
+  "part": "55336_6181655b_0000",
+  "final": 0.8127042194891986,
+  "best": 0.8435832199529532
+ },
+ {
+  "config": "abl_no_gate/geo",
+  "part": "61899_93eee6e5_0000",
+  "final": 0.5273472923787981,
+  "best": 0.787991079498859
+ },
+ {
+  "config": "abl_no_gate/geo",
+  "part": "63132_330141d7_0010",
+  "final": 0.9784574213990925,
+  "best": 0.9784574213990925
+ },
+ {
+  "config": "abl_no_gate/geo",
+  "part": "69739_d92d72d2_0000",
+  "final": 0.20079894917976615,
+  "best": 0.2663534298000402
+ },
+ {
+  "config": "abl_no_gate/geo",
+  "part": "83374_f47c70a0_0000",
+  "final": 0.9730438046174394,
+  "best": 0.9727616925677188
+ },
+ {
+  "config": "abl_premise_s1/premise",
+  "part": "140600_a065e504_0004",
+  "final": 0.23754253070795778,
+  "best": 0.3980341042856413
+ },
+ {
+  "config": "abl_premise_s1/premise",
+  "part": "22624_7af10d7d_0008",
+  "final": 0.3972437956555138,
+  "best": 0.6834525530332614
+ },
+ {
+  "config": "abl_premise_s1/premise",
+  "part": "23093_e3cd7cbe_0000",
+  "final": 0.3577694950006723,
+  "best": 0.5221926558651926
+ },
+ {
+  "config": "abl_premise_s1/premise",
+  "part": "23573_ec33e368_0000",
+  "final": 0.40336272661520156,
+  "best": 0.7038404086233488
+ },
+ {
+  "config": "abl_premise_s1/premise",
+  "part": "24425_0dc4b306_0000",
+  "final": 0.8886722485442503,
+  "best": 0.8856996030040621
+ },
+ {
+  "config": "abl_premise_s1/premise",
+  "part": "24849_f328b6fc_0001",
+  "final": 0.5862302993499532,
+  "best": 0.6011213166384456
+ },
+ {
+  "config": "abl_premise_s1/premise",
+  "part": "25284_3364996e_0000",
+  "final": 0.13636786183774263,
+  "best": 0.45259273731104904
+ },
+ {
+  "config": "abl_premise_s1/premise",
+  "part": "37040_ecbcd25e_0033",
+  "final": 0.673126101386239,
+  "best": 0.6735688575909409
+ },
+ {
+  "config": "abl_premise_s1/premise",
+  "part": "38675_6e07d74b_0004",
+  "final": 0.424207526420652,
+  "best": 0.570907295464639
+ },
+ {
+  "config": "abl_premise_s1/premise",
+  "part": "55336_6181655b_0000",
+  "final": 0.7419696219882894,
+  "best": 0.7688013026150526
+ },
+ {
+  "config": "abl_premise_s1/premise",
+  "part": "61899_93eee6e5_0000",
+  "final": 0.5414773653286508,
+  "best": 0.6043612384207325
+ },
+ {
+  "config": "abl_self_refine_s1/premise",
+  "part": "140600_a065e504_0004",
+  "final": 0.38128249851279483,
+  "best": 0.39983971223173637
+ },
+ {
+  "config": "abl_self_refine_s1/premise",
+  "part": "22011_0832eefe_0013",
+  "final": 0.9245237311686343,
+  "best": 0.9749273850431208
+ },
+ {
+  "config": "abl_self_refine_s1/premise",
+  "part": "22624_7af10d7d_0008",
+  "final": 0.6390947994127069,
+  "best": 0.6934158635749815
+ },
+ {
+  "config": "abl_self_refine_s1/premise",
+  "part": "23093_e3cd7cbe_0000",
+  "final": 0.3603998686994144,
+  "best": 0.5221926558651926
+ },
+ {
+  "config": "abl_self_refine_s1/premise",
+  "part": "23573_ec33e368_0000",
+  "final": 0.5451052883705163,
+  "best": 0.7038404086233488
+ },
+ {
+  "config": "abl_self_refine_s1/premise",
+  "part": "24425_0dc4b306_0000",
+  "final": 0.8762655472015337,
+  "best": 0.8856996030040621
+ },
+ {
+  "config": "abl_self_refine_s1/premise",
+  "part": "24849_f328b6fc_0001",
+  "final": 0.502151989448299,
+  "best": 0.6011213166384456
+ },
+ {
+  "config": "abl_self_refine_s1/premise",
+  "part": "25199_d7aff7a5_0014",
+  "final": 0.7800207171653208,
+  "best": 0.7751537642108317
+ },
+ {
+  "config": "abl_self_refine_s1/premise",
+  "part": "25284_3364996e_0000",
+  "final": 0.11287827247519076,
+  "best": 0.45259273731104904
+ },
+ {
+  "config": "abl_self_refine_s1/premise",
+  "part": "37040_ecbcd25e_0033",
+  "final": 0.5093984116365036,
+  "best": 0.583335519912036
+ },
+ {
+  "config": "abl_self_refine_s1/premise",
+  "part": "38675_6e07d74b_0004",
+  "final": 0.34580489362267186,
+  "best": 0.570907295464639
+ },
+ {
+  "config": "abl_self_refine_s1/premise",
+  "part": "44522_a7c79550_0007",
+  "final": 0.8474344859759412,
+  "best": 0.884596957179842
+ },
+ {
+  "config": "abl_self_refine_s1/premise",
+  "part": "51777_87ff5835_0004",
+  "final": 0.9449712611679006,
+  "best": 0.9469828047137866
+ },
+ {
+  "config": "abl_self_refine_s1/premise",
+  "part": "55336_6181655b_0000",
+  "final": 0.6303126598192657,
+  "best": 0.7477219003071651
+ },
+ {
+  "config": "abl_self_refine_s1/premise",
+  "part": "61899_93eee6e5_0000",
+  "final": 0.6408686700846099,
+  "best": 0.6043612384207325
+ },
+ {
+  "config": "abl_self_refine_s1/premise",
+  "part": "63072_c8bc39e6_0001",
+  "final": 0.5918287932451314,
+  "best": 0.5927006464953654
+ },
+ {
+  "config": "abl_self_refine_s1/premise",
+  "part": "69739_d92d72d2_0000",
+  "final": 0.06464600585235433,
+  "best": 0.2663534298000402
+ },
+ {
+  "config": "abl_self_refine_s1/premise",
+  "part": "77686_d2bfddf4_0000",
+  "final": 0.6872605396779407,
+  "best": 0.7035695449488176
+ },
+ {
+  "config": "abl_self_refine_s1/premise",
+  "part": "83374_f47c70a0_0000",
+  "final": 0.8421318075544696,
+  "best": 0.9716985693574134
+ },
+ {
+  "config": "rc_cam/premise",
+  "part": "00011412",
+  "final": 0.8527632117776119,
+  "best": 0.7295302449752599
+ },
+ {
+  "config": "rc_cam/premise",
+  "part": "00015690",
+  "final": 0.6651963565745769,
+  "best": 0.6754387069769835
+ },
+ {
+  "config": "rc_cam/premise",
+  "part": "00015962",
+  "final": 0.8950630254248685,
+  "best": 0.9096287430674543
+ },
+ {
+  "config": "rc_cam/premise",
+  "part": "00017160",
+  "final": 0.5370485011949624,
+  "best": 0.6693219400613994
+ },
+ {
+  "config": "rc_cam/premise",
+  "part": "00017637",
+  "final": 0.0,
+  "best": 0.0
+ },
+ {
+  "config": "rc_cam/premise",
+  "part": "00037960",
+  "final": 0.7489238688731112,
+  "best": 0.6101264813581995
+ },
+ {
+  "config": "rc_cam/premise",
+  "part": "00068811",
+  "final": 0.9643053617410678,
+  "best": 0.9632965610229572
+ },
+ {
+  "config": "rc_cam/premise",
+  "part": "00106978",
+  "final": 0.8652788431546518,
+  "best": 0.7892639554218712
+ },
+ {
+  "config": "rc_cam/premise",
+  "part": "00017091",
+  "final": 0.4996864521398337,
+  "best": 0.5543099387490762
+ },
+ {
+  "config": "rc_cam/premise",
+  "part": "00017454",
+  "final": 0.6407012699435763,
+  "best": 0.7259985629178555
+ },
+ {
+  "config": "rc_cam/premise",
+  "part": "00051954",
+  "final": 0.7310142933136485,
+  "best": 0.8116204136451156
+ },
+ {
+  "config": "rc_cam/premise",
+  "part": "00092611",
+  "final": 0.8445734625648095,
+  "best": 0.5891381390210286
+ },
+ {
+  "config": "rc_cam/premise",
+  "part": "00101787",
+  "final": 0.7676021841957671,
+  "best": 0.7722884945781412
+ },
+ {
+  "config": "rc_cam/premise",
+  "part": "00113091",
+  "final": 0.7596819385333506,
+  "best": 0.8042923295472685
+ },
+ {
+  "config": "rc_cam/premise",
+  "part": "00011050",
+  "final": 0.6948409057593539,
+  "best": 0.6089488050758123
+ },
+ {
+  "config": "rc_cam/premise",
+  "part": "00011604",
+  "final": 0.0,
+  "best": 0.0
+ },
+ {
+  "config": "rc_cam/premise",
+  "part": "00017140",
+  "final": 0.7707692907983035,
+  "best": 0.7945789541525107
+ },
+ {
+  "config": "rc_cam/premise",
+  "part": "00017308",
+  "final": 0.7484222653117927,
+  "best": 0.7260152142898597
+ },
+ {
+  "config": "rc_cam/premise",
+  "part": "00047996",
+  "final": 0.8401676402062128,
+  "best": 0.8718691788113792
+ },
+ {
+  "config": "rc_cam/premise",
+  "part": "00081261",
+  "final": 0.967966397904105,
+  "best": 0.9823502418836303
+ },
+ {
+  "config": "rc_cam/premise",
+  "part": "00088279",
+  "final": 0.7115514736307269,
+  "best": 0.7063835777516534
+ },
+ {
+  "config": "rc_cam/premise",
+  "part": "00103629",
+  "final": 0.9224987253813962,
+  "best": 0.9143570512069826
+ },
+ {
+  "config": "rc_cam/premise",
+  "part": "00115555",
+  "final": 0.8522151082350071,
+  "best": 0.8115631380226823
+ },
+ {
+  "config": "rc_img/premise",
+  "part": "00010361",
+  "final": 0.32399499841876256,
+  "best": 0.3262548268847734
+ },
+ {
+  "config": "rc_img/premise",
+  "part": "00011553",
+  "final": 0.703616485183967,
+  "best": 0.7034264533158154
+ },
+ {
+  "config": "rc_img/premise",
+  "part": "00015588",
+  "final": 0.541525166760559,
+  "best": 0.0
+ },
+ {
+  "config": "rc_img/premise",
+  "part": "00017091",
+  "final": 0.335435962039954,
+  "best": 0.36710057730765777
+ },
+ {
+  "config": "rc_img/premise",
+  "part": "00017308",
+  "final": 0.4114886253483295,
+  "best": 0.41875969297159893
+ },
+ {
+  "config": "rc_img/premise",
+  "part": "00017637",
+  "final": 0.6733033647930634,
+  "best": 0.693042973917465
+ },
+ {
+  "config": "rc_img/premise",
+  "part": "00103629",
+  "final": 0.5268896641983288,
+  "best": 0.5262273890015727
+ },
+ {
+  "config": "rc_img/premise",
+  "part": "00047996",
+  "final": 0.5577796343750666,
+  "best": 0.5974152433696575
+ },
+ {
+  "config": "rc_img/premise",
+  "part": "00068811",
+  "final": 0.6961359401382097,
+  "best": 0.7395620547391585
+ },
+ {
+  "config": "rc_img/premise",
+  "part": "00084665",
+  "final": 0.6755976843050178,
+  "best": 0.6407669227516386
+ },
+ {
+  "config": "rc_img/premise",
+  "part": "00106978",
+  "final": 0.5267997763881764,
+  "best": 0.5714399065922487
+ },
+ {
+  "config": "rc_img/premise",
+  "part": "00011050",
+  "final": 0.6115558672366899,
+  "best": 0.7740605392483516
+ },
+ {
+  "config": "rc_img/premise",
+  "part": "00016307",
+  "final": 0.6583319239066073,
+  "best": 0.48281510921157067
+ },
+ {
+  "config": "rc_img/premise",
+  "part": "00017160",
+  "final": 0.30334482671325896,
+  "best": 0.1740579227889639
+ },
+ {
+  "config": "rc_img/premise",
+  "part": "00011412",
+  "final": 0.7806950593842074,
+  "best": 0.7947551273963219
+ },
+ {
+  "config": "rc_img/premise",
+  "part": "00015400",
+  "final": 0.4600443021405886,
+  "best": 0.07496725041101164
+ },
+ {
+  "config": "rc_img/premise",
+  "part": "00017462",
+  "final": 0.7246394923273216,
+  "best": 0.7166089653333857
+ },
+ {
+  "config": "rc_img/premise",
+  "part": "00037960",
+  "final": 0.9096903142625308,
+  "best": 0.6961339071721373
+ },
+ {
+  "config": "rc_img/premise",
+  "part": "00051954",
+  "final": 0.8888202676676903,
+  "best": 0.7585443143959159
+ },
+ {
+  "config": "rc_img/premise",
+  "part": "00091649",
+  "final": 0.45828549316746464,
+  "best": 0.21262691382666218
+ },
+ {
+  "config": "rc_img/premise",
+  "part": "00101787",
+  "final": 0.5925907179689506,
+  "best": 0.5622504885516472
+ },
+ {
+  "config": "rc_img/premise",
+  "part": "00115555",
+  "final": 0.17253373276961545,
+  "best": 0.03932129228795949
+ },
+ {
+  "config": "abl_hybrid/hybrid",
+  "part": "69739_d92d72d2_0000",
+  "final": 0.27866019156969507,
+  "best": 0.27240005462148587
+ }
+]

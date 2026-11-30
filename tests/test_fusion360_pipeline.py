@@ -85,3 +85,38 @@ def test_tuning_set_is_disjoint_from_the_evaluation_split():
     assert len(stage1) == 60 and len(tuning) == 9 and not stage1 & tuning
     meta = json.loads((d / "tuning_meta.json").read_text())["parts"]
     assert {r["iou_bin"] for r in meta.values()} == {"low", "mid", "high"}
+
+
+FLAT = "23881_bec7f38c_0003"     # 200 x 200 x ~5: a small z offset costs a lot of 3D IoU
+
+
+@pytest.fixture(scope="module")
+def flat_target(tmp_path_factory):
+    from data.fusion360_targets import build_target
+    root = tmp_path_factory.mktemp("flat")
+    build_target(FLAT, root, load_rig())
+    return root / FLAT
+
+
+def _placed_iou(target, v_offset):
+    """3D IoU of the GT itself after the placement every build gets: its bbox centre moved to
+    the centre of the depth-measured box (generate_solid --center-at)."""
+    from eval3d import _iou, overlap
+    from view_weights import measure_bbox
+    gt = trimesh.load(target / "gt.stl", force="mesh")
+    lo, hi = measure_bbox(target, load_rig(), v_offset=v_offset)
+    placed = gt.copy()
+    placed.apply_translation((lo + hi) / 2 - (gt.bounds[0] + gt.bounds[1]) / 2)
+    return _iou(overlap(gt, placed)[0]), lo, hi, gt
+
+
+def test_placement_offset_fix_on_a_flat_part(flat_target):
+    """Audit M2: a perfect shape placed by the pixel-centre depth box loses 3D IoU on flat
+    parts. With the measured sample offset the top of the box lands on the GT and the
+    placed GT scores higher. The default (0.5) is kept: it is what every reported run used."""
+    from view_weights import FIXED_V_OFFSET, V_OFFSET
+    assert V_OFFSET == 0.5
+    old, *_ = _placed_iou(flat_target, V_OFFSET)
+    new, lo, hi, gt = _placed_iou(flat_target, FIXED_V_OFFSET)
+    assert hi[2] == pytest.approx(gt.bounds[1][2], abs=0.05)      # top within 0.05 units
+    assert new > 0.99 and new > old + 0.1                       # 0.853 -> 0.999 here
