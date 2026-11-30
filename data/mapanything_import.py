@@ -107,8 +107,12 @@ def main():
             shutil.copytree(src / sub, dst / sub, dirs_exist_ok=True)
         np.savez_compressed(dst / "depth.npz", **depth)
         ids.append(part)
-    (out / "ids.txt").write_text("\n".join(ids) + "\n")
-    print(f"{len(ids)} parts -> {out}")
+    # "<group>/<id>" lines as in the source split (realcad_eval.py finds the CAD json through
+    # them), merged with the parts already in `out`, so a second batch adds to the split
+    have = {d.name for d in (out / "images").iterdir() if d.is_dir()}
+    lines = [l.strip() for l in (args.split / "ids.txt").read_text().splitlines() if l.strip()]
+    (out / "ids.txt").write_text("\n".join(l for l in lines if l.split("/")[-1] in have) + "\n")
+    print(f"{len(ids)} parts -> {out} ({len(have)} in the split)")
 
 
 if __name__ == "__main__":
