@@ -11,3 +11,30 @@ kept), and VGGT's old depth was only re-masked. This re-run feeds VGGT all 200 p
 - camera classes vs GT-fit (`compare_cams.py` -> `compare_cams.md`): old 15 good / 15 aliased / 19 wrong / 1 single
   view; new 15 / 16 / 19 / 0. 00103629 now has 4 views but they are wrong (169 deg); 00091649 wrong -> aliased;
   00101787 stays good with 4 views. Otherwise the same classes.
+
+## Consistency search and mask IoU on the new cameras (`results/pose_consistency_v2`)
+
+`data/pose_consistency.py --split test50_v2`, `data/pose_mask_iou.py --split test50_v2 --scores results/pose_consistency_v2/scores.csv`.
+
+| cameras | good | aliased | wrong | mask IoU (GT mesh placed, SAM masks) |
+|---|---|---|---|---|
+| new VGGT as is | 15 | 16 | 19 | 0.671 |
+| new VGGT refined (no flips) | – | – | – | 0.790 |
+| new VGGT -> GT-free pick | 12 | 20 | 18 | 0.868 |
+| GT-fit | – | – | – | 0.949 |
+
+Old run for comparison (`results/pose_consistency`): 15/15/19 -> 13/19/17; mask IoU 0.671 -> 0.863.
+
+## Hand-over (`handover_all.py`, refine.py's rule, no Gemini)
+
+Split `test50_v2_pc` (picked cameras for all 50, `data/consistency_pose_split.py --src data/realcad/test50_v2`).
+
+| cameras | to the judge, tol 0.06, 48 eval parts | wrong parts kept on the gate | to the judge, tol 0.03, 50 parts |
+|---|---|---|---|
+| VGGT old (reproduces the team's 30/48) | 30/48 | 2 | 40/50 |
+| VGGT new | 30/48 | 2 | 40/50 |
+| picked (new) | 3/48 | 15 | 15/50 |
+| GT-fit + GT depth | 1/48 | 0 | 1/50 |
+
+Refinement makes wrong cameras self-consistent, so the view-weight check stops seeing them: with the picked
+cameras the current hand-over rule lets most wrong-camera parts through. It needs another signal there.

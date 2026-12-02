@@ -59,6 +59,11 @@ TOP = 8              # flips refined per part (plus VGGT as is)
 
 
 # ------------------------------------------------------------------ data
+def gt_split(split):
+    """GT-fit split of the same photos: <split>_gt, else <base>_gt (test50_v2 -> test50_gt)"""
+    return f"{split}_gt" if (RC / f"{split}_gt").exists() else f"{split.split('_')[0]}_gt"
+
+
 def load_views(part, split):
     d = RC / split / "images" / part
     dep = np.load(d / "depth.npz")
@@ -203,7 +208,7 @@ def rot_about(axis, deg):
 # ------------------------------------------------------------------ per part
 def run_part(part, split, verbose=False):
     views = load_views(part, split)
-    gt = json.loads((RC / f"{split}_gt" / "poses" / f"{part}.json").read_text())
+    gt = json.loads((RC / gt_split(split) / "poses" / f"{part}.json").read_text())
     vg = json.loads((RC / split / "poses" / f"{part}.json").read_text())
     keys = [k for k in views if k in gt["views"] and k in vg["views"]]
     if len(keys) < 2:
@@ -328,10 +333,11 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--split", default="test50")
     ap.add_argument("--ids", nargs="*")
-    ap.add_argument("--out", type=Path, default=ROOT / "results" / "pose_consistency")
+    ap.add_argument("--out", type=Path, default=None, help="default results/pose_consistency[_<split suffix>]")
     ap.add_argument("-v", "--verbose", action="store_true")
     ap.add_argument("--jobs", type=int, default=6)
     a = ap.parse_args()
+    a.out = a.out or ROOT / "results" / ("pose_consistency" + ("" if a.split == "test50" else "_" + a.split.split("_", 1)[-1]))
     ids = a.ids or [s.split("/")[-1] for s in (RC / a.split / "ids.txt").read_text().split()]
     rows = []
     from concurrent.futures import ProcessPoolExecutor

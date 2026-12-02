@@ -124,7 +124,7 @@ def fit_mesh(cams, gcams, masks, mesh, pts):
 
 def picked_cams(part, variant, split):
     views = pc.load_views(part, split)
-    gt = json.loads((RC / f"{split}_gt" / "poses" / f"{part}.json").read_text())
+    gt = json.loads((RC / pc.gt_split(split) / "poses" / f"{part}.json").read_text())
     vg = json.loads((RC / split / "poses" / f"{part}.json").read_text())
     keys = [k for k in views if k in gt["views"] and k in vg["views"]]
     views = {k: views[k] for k in keys}
