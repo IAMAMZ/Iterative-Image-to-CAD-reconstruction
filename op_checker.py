@@ -39,7 +39,9 @@ NOT_TRACED = {"val", "vals", "all", "size", "first", "last", "item", "newObject"
 MODIFYING = {"cut", "union", "intersect", "hole", "cboreHole", "cskHole", "cutBlind",
              "cutThruAll", "fillet", "chamfer", "shell", "extrude", "revolve", "loft", "sweep",
              "twistExtrude", "combine", "split"}
-SELECTORS = {"faces", "edges", "vertices", "wires", "solids", "shells", "compounds"}
+# operations that only move the part: same volume and faces afterwards is expected, not "no effect"
+RIGID_MOVES = {"rotate", "translate", "mirror", "rotateAboutCenter"}
+SELECTORS = {"faces","edges", "vertices", "wires", "solids", "shells", "compounds"}
 
 # ---------------------------------------------------------------- hints
 # (ops it applies to or None = any op, kernel error type or None = any) -> hint
@@ -156,6 +158,12 @@ def _result_solid(wp):
     return _solid_of(wp)
 
 
+def _mirror_unions(args, kwargs):
+    """Workplane.mirror(mirrorPlane, basePointVector, union): union=True adds the mirrored
+    copy (a feature, which can be a no-op); the default only moves the part."""
+    return bool(kwargs["union"] if "union" in kwargs else len(args) > 2 and args[2])
+
+
 def _same(a, b):
     """Same underlying B-rep solids (wrapper objects differ between calls)."""
     if a is None or b is None:
@@ -268,7 +276,10 @@ class OpTrace:
         if before is not None:
             gb = _geometry(before)
             geo["d_volume"] = round(geo["volume"] - gb["volume"], 6)
-            if abs(geo["d_volume"]) <= 1e-6 * max(gb["volume"], 1e-12) and geo["n_faces"] == gb["n_faces"]:
+            # a rigid move keeps volume and face count by design: only a feature can be a no-op
+            rigid = name in RIGID_MOVES and not (name == "mirror" and _mirror_unions(args, kwargs))
+            if not rigid and abs(geo["d_volume"]) <= 1e-6 * max(gb["volume"], 1e-12) \
+                    and geo["n_faces"] == gb["n_faces"]:
                 warnings.append("no_effect")
                 hint = NO_EFFECT_HINT
             if geo["n_solids"] > gb["n_solids"] and geo["n_solids"] > 1:
