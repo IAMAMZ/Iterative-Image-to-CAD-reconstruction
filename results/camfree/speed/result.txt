@@ -1,0 +1,6 @@
+A old (PIL, 3 polish, 8 dof, 600)    wall    183s  per program   78.7s  score 0.8131  vs old: mean +0.0000, worst +0.0000
+B fast raster                        wall     41s  per program   19.7s  score 0.8255  vs old: mean +0.0124, worst -0.0014
+C fast, 2 polish, 7 dof, 400         wall     21s  per program    8.9s  score 0.8068  vs old: mean -0.0064, worst -0.0185
+D fast, 2 polish, 7 dof, 250         wall     15s  per program    5.8s  score 0.7883  vs old: mean -0.0248, worst -0.1109
+
+[exited with code 0]

@@ -74,8 +74,69 @@ def place(V, x, c0):
     return (V - c0) @ (np.exp(x[6]) * rotvec(x[:3])).T + c0 + x[3:6]
 
 
+RASTER = "fast"     # "fast": vectorised scanline fill of the camera-facing triangles; "pil": one PIL polygon per
+                    # triangle (the original; 3-4x slower, the two differ only on edge pixels)
+
+
+def raster(u, v, F, size):
+    """union of 2D triangles (vertex pixel coords u, v; faces F) -> bool size x size, pixel centres at +0.5"""
+    P = np.stack([u, v], 1)[F]                        # (n, 3, 2)
+    ys = P[:, :, 1]
+    y0 = np.clip(np.ceil(ys.min(1) - 0.5), 0, size).astype(int)
+    y1 = np.clip(np.floor(ys.max(1) - 0.5), -1, size - 1).astype(int)
+    h = y1 - y0 + 1
+    ok = h > 0
+    P, y0, h = P[ok], y0[ok], h[ok]
+    if not len(P):
+        return np.zeros((size, size), bool)
+    tri = np.repeat(np.arange(len(P)), h)
+    row = np.arange(h.sum()) - np.repeat(np.cumsum(h) - h, h) + np.repeat(y0, h)
+    yc = row + 0.5
+    xs = np.full((len(tri), 3), np.nan)
+    for k in range(3):                                # the 3 edges
+        a, b = P[tri, k], P[tri, (k + 1) % 3]
+        dy = b[:, 1] - a[:, 1]
+        t = (yc - a[:, 1]) / np.where(dy == 0, np.nan, dy)
+        hit = (t >= 0) & (t <= 1)
+        xs[hit, k] = (a[:, 0] + t * (b[:, 0] - a[:, 0]))[hit]
+    xl = np.nanmin(xs, 1)
+    xr = np.nanmax(xs, 1)
+    good = np.isfinite(xl)
+    l = np.clip(np.ceil(xl[good] - 0.5), 0, size).astype(int)
+    r = np.clip(np.floor(xr[good] - 0.5), -1, size - 1).astype(int)
+    rw = row[good]
+    keep = r >= l
+    W = size + 1
+    diff = (np.bincount(rw[keep] * W + l[keep], minlength=size * W)
+            - np.bincount(rw[keep] * W + r[keep] + 1, minlength=size * W)).reshape(size, W)
+    return np.cumsum(diff[:, :size], 1) > 0
+
+
+
 def sil(V, F, c2w, K, size, src):
     """exact silhouette of mesh (V in the normalised world) through an OpenGL camera, size x size px"""
+    if RASTER == "fast":
+        return sil_fast(V, F, c2w, K, size, src)
+    return sil_pil(V, F, c2w, K, size, src)
+
+
+def sil_fast(V, F, c2w, K, size, src):
+    f = size / src
+    Xc = (V - c2w[:3, 3]) @ c2w[:3, :3]
+    z = -Xc[:, 2]
+    if (z <= 1e-6).all():
+        return np.zeros((size, size), bool)
+    zs = np.where(z > 1e-6, z, np.nan)
+    u = f * (K[0][0] * Xc[:, 0] / zs + K[0][2])
+    v = f * (-K[1][1] * Xc[:, 1] / zs + K[1][2])
+    Fv = F[(z[F] > 1e-6).all(1)]
+    # a closed solid: the triangles facing the camera already cover the outline (outward winding, image v down)
+    a, b, c = (np.stack([u, v], 1)[Fv[:, k]] for k in range(3))
+    cross = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0])
+    return raster(u, v, Fv[cross < 0], size)
+
+
+def sil_pil(V, F, c2w, K, size, src):
     f = size / src
     Xc = (V - c2w[:3, 3]) @ c2w[:3, :3]
     z = -Xc[:, 2]
@@ -116,7 +177,12 @@ class Target:
                                          for sz in (COARSE, FINE, FINAL)}
 
 
-def free_fit(T: Target, V, F, warm=None, up=True):
+FIT = {"polish": 3, "fev": 600, "dims": list(range(8))}   # the search (judge_score, repose). 12 programs, 12 workers:
+# PIL raster 79 s per program; fast raster 20 s and +0.012 mean IoU (better poses); fast + 2 polish, 7 dof (no
+# separate scale), 400 evals: 9 s but -0.006 (worst -0.019); 250 evals: 6 s, -0.025 (worst -0.111).
+
+
+def free_fit(T: Target, V, F, warm=None, up=True, polish=None, fev=None, dims=None):
     """per view: the pose x (8: rotation vector, move, log scale, log zoom) that best fits that view's mask.
     Cold: 24 axis-aligned starts, the best 3 polished. Warm ({view: x} of the current program): x polished,
     plus the best coarse start if it beats x by 0.02. up: poses from above the table only (MIN_ELEV, Z-up
@@ -141,12 +207,19 @@ def free_fit(T: Target, V, F, warm=None, up=True):
             cw = cost(xw, COARSE)
             starts, fev = [xw] + [x for c, x in coarse[:1] if c < cw - 0.02], 400
         else:
-            starts, fev = [x for _, x in coarse[:3]], 600
+            starts, fev = [x for _, x in coarse[:polish or FIT["polish"]]], fev or FIT["fev"]
+        idx = np.array(dims or FIT["dims"])         # the pose numbers searched; the others stay at the start's
         best = None
         for x0 in starts:
-            r = minimize(lambda x: cost(x, FINE), x0, method="Powell", options={"maxfev": fev, "xtol": 1e-3, "ftol": 1e-4})
+            def sub(y, x0=x0):
+                x = x0.copy()
+                x[idx] = y
+                return cost(x, FINE)
+            r = minimize(sub, x0[idx], method="Powell", options={"maxfev": fev, "xtol": 1e-3, "ftol": 1e-4})
             if best is None or r.fun < best[0]:
-                best = (r.fun, r.x)
+                x = x0.copy()
+                x[idx] = r.x
+                best = (r.fun, x)
         out[n] = (1 - cost(best[1], FINAL), best[1])
     return out
 
