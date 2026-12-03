@@ -17,6 +17,7 @@ for r in csv.DictReader(open(HERE / "programs.csv", encoding="utf-8")):
     if r.get("note") or not r.get("relief") or k not in box:
         continue
     rows.append({"part": r["part"], "aln": float(r["aln"]), "box": box[k], "relief": float(r["relief"]),
+                 "sil_any": float(r["sil_any"]), "sil_face": float(r["sil_face"]),
                  "loop": r["source"].startswith("loop")})
 loop = {r["part"] for r in rows if r["loop"]}
 by = defaultdict(list)
@@ -47,21 +48,20 @@ def acc(parts, T, M):
         per[p].append(rule(a, b, d, T, M))
     return np.mean([np.mean(v) for v in per.values()])
 
-L = ["# Box first, relief once the box is high? (offline, pair benchmark)", "", __doc__.split("\n")[1] + " " + __doc__.split("\n")[2], "",
-     "## 1. Who is right, by the pair's lower box score", "",
-     "| lower box score of the pair | pairs (8 loop parts) | box right | relief right | pairs (42 other parts) | box right | relief right |",
-     "|---|---|---|---|---|---|---|"]
+J = [("box", "depth box"), ("relief", "relief"), ("sil_face", "outline, resting on a face"), ("sil_any", "outline, any pose")]
+L = ["# Box first, relief once the box is high? (offline, pair benchmark)", "", __doc__.split(chr(10))[1] + " " + __doc__.split(chr(10))[2], "",
+     "## 1. Who is right, by the pair's lower box score", ""]
 edges = [0, 0.6, 0.7, 0.8, 0.85, 0.9, 0.95, 1.01]
-for lo, hi in zip(edges[:-1], edges[1:]):
-    cells = []
-    for ps in (sorted(loop), sorted(set(by) - loop)):
+for lab, ps in (("8 loop parts", sorted(loop)), ("42 one-shot-only parts (few pairs)", sorted(set(by) - loop))):
+    L += [f"**{lab}** (share of pairs each judge orders right)", "",
+          "| lower box score of the pair | pairs | " + " | ".join(n for _, n in J) + " |", "|---|---|" + "---|" * len(J)]
+    for lo, hi in zip(edges[:-1], edges[1:]):
         sel = [(a, b, d) for p, a, b, d in pairs(ps) if lo <= min(a["box"], b["box"]) < hi]
-        if sel:
-            cells += [str(len(sel)), f"{np.mean([right(a, b, d, 'box') for a, b, d in sel]):.0%}",
-                      f"{np.mean([right(a, b, d, 'relief') for a, b, d in sel]):.0%}"]
-        else:
-            cells += ["0", "", ""]
-    L.append(f"| {lo:.2f}-{min(hi, 1):.2f} | " + " | ".join(cells) + " |")
+        cells = [f"{np.mean([right(a, b, d, k) for a, b, d in sel]):.0%}" if sel else "" for k, _ in J]
+        L.append(f"| {lo:.2f}-{min(hi, 1):.2f} | {len(sel)} | " + " | ".join(cells) + " |")
+    sel = list(pairs(ps))
+    L.append(f"| **all** | {len(sel)} | " + " | ".join(f"{np.mean([right(a, b, d, k) for _, a, b, d in sel]):.0%}" for k, _ in J) + " |")
+    L.append("")
 TS, MS = [0.7, 0.75, 0.8, 0.85, 0.9, 0.95, 2.0], [0.0, 0.03]
 L += ["", "## 2. The threshold rule, pair accuracy (mean over parts); T = 2 means box only", "",
       "| T | margin 0 (8 loop) | margin 0 (42 other) | margin 0.03 (8 loop) | margin 0.03 (42 other) |", "|---|---|---|---|---|"]
