@@ -182,11 +182,15 @@ FIT = {"polish": 3, "fev": 600, "dims": list(range(8))}   # the search (judge_sc
 # separate scale), 400 evals: 9 s but -0.006 (worst -0.019); 250 evals: 6 s, -0.025 (worst -0.111).
 
 
-def free_fit(T: Target, V, F, warm=None, up=True, polish=None, fev=None, dims=None):
+def free_fit(T: Target, V, F, warm=None, up=True, polish=None, fev=None, dims=None, tilt=None):
     """per view: the pose x (8: rotation vector, move, log scale, log zoom) that best fits that view's mask.
     Cold: 24 axis-aligned starts, the best 3 polished. Warm ({view: x} of the current program): x polished,
     plus the best coarse start if it beats x by 0.02. up: poses from above the table only (MIN_ELEV, Z-up
     starts; for the images); up=False: any pose, all 24 starts (the judge). -> {view: (IoU at FINAL px, x)}"""
+    # tilt (deg): the part must rest on one of its faces - some program axis within `tilt` of the target's vertical
+    # (the table normal) - so a view keeps the photo's height above the table and cannot escape to a near top-down
+    # view where heights are invisible (results/camfree/example_00051954)
+    cos_t = None if tilt is None else np.cos(np.radians(tilt))
     c0 = (V.min(0) + V.max(0)) / 2
     out = {}
     for n, (c2w, K) in T.cams.items():
@@ -196,6 +200,10 @@ def free_fit(T: Target, V, F, warm=None, up=True, polish=None, fev=None, dims=No
             elev = np.degrees(np.arcsin(np.clip(d[2] / (np.linalg.norm(d) + 1e-12), -1, 1)))
             if up and elev < MIN_ELEV:
                 return 1.0 + (MIN_ELEV - elev) / 90            # from below: never chosen
+            if cos_t is not None:
+                a = np.abs(R[2])                                # the vertical, in the program's axes
+                if a.max() < cos_t:
+                    return 1.0 + (cos_t - a.max())
             Kx = K.copy()
             Kx[0, 0] *= np.exp(x[7])
             Kx[1, 1] *= np.exp(x[7])
