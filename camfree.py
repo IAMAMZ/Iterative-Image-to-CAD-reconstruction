@@ -258,7 +258,7 @@ def view_desc(P, c0) -> str:
             f"image right ~ {_axes(P[:3, 0])}, image up ~ {_axes(P[:3, 1])}")
 
 
-def repose(target_dir: Path, cand_dir: Path, warm=None) -> dict:
+def repose(target_dir: Path, cand_dir: Path, warm=None, judge=True) -> dict:
     """fit the per-view poses (from above the table), re-render cand_dir's views at them, and compute the keep
     score (judge_score) -> {"free", "views", "shown_iou", "poses", "view_desc"}"""
     from generate_solid import render_mesh
@@ -279,7 +279,7 @@ def repose(target_dir: Path, cand_dir: Path, warm=None) -> dict:
     rig["znear"], rig["zfar"] = min(rig["znear"], 1e-3), max(rig["zfar"], 1e3)
     info = json.loads(layout.info(cand_dir).read_text())
     render_mesh(mesh, cand_dir, rig, T.norm, info)
-    js = judge_score(target_dir, cand_dir)
+    js = judge_score(target_dir, cand_dir) if judge else         {"free": float(np.mean([v for v, _ in fit.values()])), "views": {}}   # judge=False: logged only
     out = {"free": js["free"], "views": js["views"],          # the keep score (any pose, cold)
            "shown_iou": {n: round(float(v), 4) for n, (v, _) in fit.items()},   # at the posed images
            "poses": {n: [float(a) for a in x] for n, (_, x) in fit.items()}, "view_desc": desc}
@@ -298,6 +298,63 @@ def judge_score(target_dir: Path, cand_dir: Path) -> dict:
     fit = free_fit(T, V, np.asarray(mesh.faces), up=False)
     return {"free": float(np.mean([v for v, _ in fit.values()])),
             "views": {n: round(float(v), 4) for n, (v, _) in fit.items()}}
+
+
+# ------------------------------------------------------------ depth-box judge (results/judge_bench)
+_SIZES = {}
+
+
+def depthbox_score(target_dir: Path, cand_dir: Path):
+    """IoU of the program's oriented-box proportions with the camera-free depth sizes (data/depth_box.py);
+    no pose fit. 76% right pair calls on the 8 loop parts (results/judge_bench). None if no depth sizes."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "data"))
+    import depth_box
+    key = str(Path(target_dir).resolve())
+    if key not in _SIZES:
+        _SIZES[key] = depth_box.target_sizes(target_dir)[0]
+    pr = _SIZES[key]
+    if pr is None:
+        return None
+    mesh = trimesh.load(cand_dir / "solid.stl", force="mesh")
+    _, ext = trimesh.bounds.oriented_bounds(np.asarray(mesh.vertices, float))
+    return float(depth_box.box_iou(np.sort(ext)[::-1], pr))
+
+
+_REND = None
+
+
+def relief_score(target_dir: Path, cand_dir: Path, tilt=10.0):
+    """the tie-breaker: at per-view poses resting on a face (free_fit tilt), the program's depth vs the photo's
+    depth after a per-view scale + shift; minus the mean over views of median error / target depth range."""
+    global _REND
+    from PIL import Image
+    T = Target(target_dir)
+    mesh = trimesh.load(cand_dir / "solid.stl", force="mesh")
+    V = (np.asarray(mesh.vertices, float) - T.c) * T.s
+    F = np.asarray(mesh.faces)
+    fit = free_fit(T, V, F, up=False, tilt=tilt)
+    if _REND is None:
+        from cq_render import CQRenderer
+        _REND = CQRenderer(512, 512)
+    dep = np.load(layout.depth(target_dir))
+    c0 = (V.min(0) + V.max(0)) / 2
+    m_n = trimesh.Trimesh(V, F, process=False)
+    errs = []
+    for n, (_, x) in fit.items():
+        if n not in dep.files:
+            continue
+        P, Kp = posed_camera(*T.cams[n], x, c0)
+        _, dc, mc = _REND.render_pose(m_n, P, 1e-3, 1e3, K=Kp.tolist(), depth_only=True)
+        mt = np.array(Image.open(layout.render(target_dir, n, "_mask")).convert("L")) > 127
+        dt = dep[n].astype(np.float64)
+        both = mt & mc & (dt > 0) & np.isfinite(dt)
+        if both.sum() < 100:
+            continue
+        A = np.stack([dc[both], np.ones(both.sum())], 1)
+        coef, *_ = np.linalg.lstsq(A, dt[both], rcond=None)
+        rng = np.percentile(dt[mt & (dt > 0)], 95) - np.percentile(dt[mt & (dt > 0)], 5)
+        errs.append(np.median(np.abs(dt[both] - A @ coef)) / max(rng, 1e-9))
+    return -float(np.mean(errs)) if errs else None
 
 
 def load(cand_dir: Path):
