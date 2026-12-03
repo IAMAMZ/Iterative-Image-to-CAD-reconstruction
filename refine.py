@@ -390,7 +390,7 @@ def initial(agent, target_dir, out, lo, hi, center, target_img):
     meta = d / layout.INTERNAL / "init.json"
     if layout.info(d).exists() and meta.exists():
         return json.loads(meta.read_text())["ok"]
-    status, attempts, tr, _ = agent.write_program(vlm.initial_prompt(lo, hi, agent.view_desc, getattr(agent, "bbox_source", None)), [target_img], d,
+    status, attempts, tr, _ = agent.write_program(vlm.initial_prompt(lo, hi, agent.view_desc, getattr(agent, "bbox_source", None), getattr(agent, "sizes", None)), [target_img], d,
                                                   target_dir, center)
     meta.parent.mkdir(parents=True, exist_ok=True)
     meta.write_text(json.dumps({"ok": status == "ok", "attempts": attempts,
@@ -554,7 +554,7 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
                                              agent.sandboxed,
                                              # the hull box can be 30x too thick (plates seen
                                              # from above), and the agent may not keep to it
-                                             (0.02, 1.6) if opts.bbox_from == "masks"
+                                             (0.02, 1.6) if opts.bbox_from in ("masks", "depthview")
                                              else mask_fit.SCALE_BOUNDS,
                                              depth_gain_scale=opts.depth_gain_scale)
         if fitted is not None:
@@ -905,7 +905,9 @@ def start_bbox(target: Path, rig: dict, bbox_from: str, v_offset=V_OFFSET):
     depth: the back-projected target depth only, as before."""
     notes = []
     n_views = len(json.loads(layout.info(target).read_text())["views"])
-    for src in (("masks", "depth") if bbox_from == "masks" else ("depth",)):
+    # depthview: the placement box is the masks' (as "masks"); the round-0 prompt gets the camera-free
+    # depth sizes instead (data/depth_box.target_sizes; main sets agent.sizes)
+    for src in (("masks", "depth") if bbox_from in ("masks", "depthview") else ("depth",)):
         if src == "masks" and n_views < 2:        # one silhouette bounds nothing along its rays
             notes.append(f"masks: a visual hull needs 2+ views (this target has {n_views})")
             continue
@@ -1010,7 +1012,7 @@ def main(argv=None):
                          "match the target's silhouettes (mask_fit.py) before the geometric "
                          "check judges it, so the check compares shapes, not sizes; the round-0 "
                          "fit also replaces the depth-measured size the agent is told")
-    ap.add_argument("--bbox-from", default="depth", choices=["depth", "masks"],
+    ap.add_argument("--bbox-from", default="depth", choices=["depth", "masks", "depthview"],
                     help="the starting size and centre: depth = back-projected target depth "
                          "(needs its absolute distance right); masks = the silhouettes' visual "
                          "hull (no depth; an outer bound, best with --mask-fit)")
@@ -1135,6 +1137,16 @@ def main(argv=None):
                 agent = Agent(args.model, args.think, args.repairs, args.backend, args.sandbox,
                               json.loads(layout.info(target).read_text()).get("view_desc"))
                 agent.bbox_source = "hull" if bbox_src == "hull" else None
+                if args.bbox_from == "depthview":     # camera-free depth sizes for the round-0 prompt
+                    sys.path.insert(0, str(ROOT / "data"))
+                    import depth_box
+                    pr, nv = depth_box.target_sizes(target)
+                    if pr is not None:
+                        agent.bbox_source = "depthview"
+                        agent.sizes = (pr * float((hi - lo).max())).tolist()   # scale: the box's longest side
+                    (part_out / layout.INTERNAL / "depth_sizes.json").write_text(json.dumps(
+                        {"proportions": None if pr is None else pr.tolist(), "views": nv,
+                         "sizes": getattr(agent, "sizes", None)}, indent=2))
                 units = json.loads(layout.info(target).read_text()).get("units", "")
                 if "longest side 200" not in units:   # e.g. RealCAD: don't claim 200 units
                     agent.longest = float((hi - lo).max())
