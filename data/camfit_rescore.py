@@ -116,8 +116,19 @@ def scores(T: Target, mesh):
     out["joint"] = 1 - jcost(best[1], FINAL)
 
     # free: per view, the part posed freely (rotation, translation, focal) for that view alone
-    per = []
-    for n in names:
+    per = [r[0] for r in free_fit(T, V, F, c0).values()]
+    out["free"] = float(np.mean(per))
+    out["free_min"] = float(np.min(per))
+    return out
+
+
+def free_fit(T: Target, V, F, c0, warm=None, n_cold=1):
+    """per view: best IoU of the part posed freely (rotation, translation, log scale, log focal) for that view.
+    Cold (warm=None): 24 axis-aligned starts at COARSE, the best 3 polished at FINE.
+    Warm (warm = {view: x} from the previous program): the warm x is polished, plus the best `n_cold`
+    coarse starts that beat it at COARSE (so a big change of shape is not missed). Returns {view: (iou, x)}."""
+    out = {}
+    for n in T.cams:
         c2w, K = T.cams[n]
 
         def vcost(x, sz):
@@ -125,17 +136,43 @@ def scores(T: Target, mesh):
             Kx[0, 0] *= np.exp(x[7])
             Kx[1, 1] *= np.exp(x[7])
             return 1 - iou(sil(place(V, x[:7], c0), F, c2w, Kx, sz), T.low[n][sz])
-        st = sorted(((vcost(np.r_[_logR(h), 0, 0, 0, 0, 0.0], COARSE), np.r_[_logR(h), 0, 0, 0, 0, 0.0])
-                     for h in R24_LIST), key=lambda s: s[0])[:3]
+        coarse = sorted(((vcost(np.r_[_logR(h), 0, 0, 0, 0, 0.0], COARSE), np.r_[_logR(h), 0, 0, 0, 0, 0.0])
+                         for h in R24_LIST), key=lambda s: s[0])
+        if warm is None or n not in warm:
+            st, fev = [x for _, x in coarse[:3]], 600
+        else:
+            xw = np.asarray(warm[n], float)
+            cw = vcost(xw, COARSE)
+            st, fev = [xw] + [x for c, x in coarse[:n_cold] if c < cw - 0.02], 400
         b = None
-        for _, x0 in st:
-            r = minimize(lambda x: vcost(x, FINE), x0, method="Powell", options={"maxfev": 600, "xtol": 1e-3, "ftol": 1e-4})
+        for x0 in st:
+            r = minimize(lambda x: vcost(x, FINE), x0, method="Powell", options={"maxfev": fev, "xtol": 1e-3, "ftol": 1e-4})
             if b is None or r.fun < b[0]:
                 b = (r.fun, r.x)
-        per.append(1 - vcost(b[1], FINAL))
-    out["free"] = float(np.mean(per))
-    out["free_min"] = float(np.min(per))
+        out[n] = (1 - vcost(b[1], FINAL), b[1])
     return out
+
+
+def work_warm(cs):
+    """one part-run, candidates in the order they were made; each free fit starts from the previous one's"""
+    import time
+    rows, warm = [], None
+    for c in cs:
+        t0 = time.time()
+        try:
+            mesh = trimesh.load(c["path"], force="mesh")
+            T = Target(Path(c["target"]))
+            V = (np.asarray(mesh.vertices, float) - T.c) * T.s
+            F = np.asarray(mesh.faces)
+            c0 = (V.min(0) + V.max(0)) / 2
+            fit = free_fit(T, V, F, c0, warm=warm)
+            warm = {n: x for n, (_, x) in fit.items()}
+            per = [v for v, _ in fit.values()]
+            rows.append({**c, "free_warm": round(float(np.mean(per)), 4), "free_warm_min": round(float(np.min(per)), 4),
+                         "sec": round(time.time() - t0, 1)})
+        except Exception as e:  # noqa: BLE001
+            rows.append({**c, "note": f"{type(e).__name__}: {str(e)[:120]}"})
+    return rows
 
 
 def _logR(R):
@@ -203,8 +240,11 @@ def main():
     ap.add_argument("--out", type=Path, default=ROOT / "results" / "camfit_rescore")
     ap.add_argument("--jobs", type=int, default=10)
     ap.add_argument("--limit", type=int, default=None)
+    ap.add_argument("--warm", action="store_true", help="free score only, warm-started along each part-run")
     a = ap.parse_args()
     cands = [c for r in sorted(ROOT.glob(a.runs)) for c in candidates(r)][:a.limit]
+    if a.warm:
+        return main_warm(a, cands)
     print(f"{len(cands)} candidates", flush=True)
     from concurrent.futures import ProcessPoolExecutor
     rows = []
@@ -217,6 +257,32 @@ def main():
     keys = sorted({k for r in rows for k in r}, key=lambda k: list(rows[0]).index(k) if k in rows[0] else 99)
     with open(a.out / "candidates.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=keys)
+        w.writeheader()
+        w.writerows(rows)
+
+
+def order(c):
+    """creation order: init, init_fit, then each round's edit before its mask fit"""
+    n = c["cand"]
+    return (0, 0) if n == "init" else (0, 1) if n == "init_fit" else (c["round"], 1 if n.endswith("mask_fit") else 0)
+
+
+def main_warm(a, cands):
+    from collections import defaultdict
+    from concurrent.futures import ProcessPoolExecutor
+    groups = defaultdict(list)
+    for c in cands:
+        groups[(c["run"], c["part"])].append(c)
+    groups = [sorted(g, key=order) for g in groups.values()]
+    print(f"{len(cands)} candidates in {len(groups)} part-runs (warm)", flush=True)
+    rows = []
+    with ProcessPoolExecutor(a.jobs) as ex:
+        for rs in ex.map(work_warm, groups):
+            rows += rs
+            print(f"{rs[0]['run'][-12:]} {rs[0]['part']}: {len(rs)} cands, {sum(r.get('sec', 0) for r in rs):.0f}s", flush=True)
+    a.out.mkdir(parents=True, exist_ok=True)
+    with open(a.out / "candidates_warm.csv", "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=sorted({k for r in rows for k in r}, key=lambda k: list(rows[0]).index(k) if k in rows[0] else 99))
         w.writeheader()
         w.writerows(rows)
 
