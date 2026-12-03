@@ -12,7 +12,9 @@ from collections import defaultdict
 from pathlib import Path
 import numpy as np
 HERE = Path(__file__).resolve().parent
-J = ["box", "relief", "sil_face", "sil_any"]
+ALL = ["box", "relief", "sil_face", "sil_any"]
+J = sys.argv[1].split(",") if len(sys.argv) > 1 else ALL     # e.g. box,relief
+TAG = "" if J == ALL else "_" + "_".join(J)
 box = {os.path.normcase(r["path"]): float(r["box_new"]) for r in csv.DictReader(open(HERE / "rebox.csv", encoding="utf-8")) if r["box_new"]}
 rows = []
 for r in csv.DictReader(open(HERE / "programs.csv", encoding="utf-8")):
@@ -23,13 +25,13 @@ for r in csv.DictReader(open(HERE / "programs.csv", encoding="utf-8")):
                  "sil_face": float(r["sil_face"]), "sil_any": float(r["sil_any"]), "loop": r["source"].startswith("loop")})
 loop = sorted({r["part"] for r in rows if r["loop"]})
 rows = [r for r in rows if r["part"] in loop]
-for k in J:                                   # within-part spread, for the gap variant
+for k in ALL:                                 # within-part spread, for the gap variant
     for p in loop:
         v = np.array([r[k] for r in rows if r["part"] == p]); sd = v.std() or 1.0
         for r in rows:
             if r["part"] == p:
                 r["sd_" + k] = sd
-edges = {k: np.quantile([r[k] for r in rows], [0.2, 0.4, 0.6, 0.8]) for k in J}
+edges = {k: np.quantile([r[k] for r in rows], [0.2, 0.4, 0.6, 0.8]) for k in ALL}
 by = defaultdict(list)
 for r in rows:
     by[r["part"]].append(r)
@@ -75,7 +77,7 @@ for p in loop:
     res["box only"][p] = np.mean([0.5 if a["box"] == b["box"] else float((a["box"] - b["box"]) * d > 0) for _, a, b, d in pairs([p])])
 wall = learn(loop, "own")
 modes = ["box only", "own", "boxbin", "own+gap"]
-L = ["# All 4 judges vote, weighted by their reliability at their own score level", "", __doc__.split("\n\n")[0].replace("\n", " "), "",
+L = [f"# Judges {', '.join(J)} vote, weighted by their reliability at their own score level", "", __doc__.split("\n\n")[0].replace("\n", " "), "",
      "Leave-one-part-out, share of decisive pairs right on the held-out part:", "",
      "| part | " + " | ".join(modes) + " |", "|---" * (len(modes) + 1) + "|"]
 L += [f"| {p} | " + " | ".join(f"{res[m][p]:.0%}" for m in modes) + " |" for p in loop]
@@ -85,5 +87,5 @@ L += ["", "Vote weights learned on all 8 parts, `own` (log-odds; 0 = coin flip, 
 for k in J:
     L.append(f"| {k} | {', '.join(f'{e:.3f}' for e in edges[k])} | " + " | ".join(f"{wall.get((k, b), 0):+.2f}" for b in range(5)) + " |")
 md = "\n".join(L) + "\n"
-(HERE / "vote.md").write_text(md, encoding="utf-8")
+(HERE / f"vote{TAG}.md").write_text(md, encoding="utf-8")
 sys.stdout.buffer.write(md.encode("utf-8"))
