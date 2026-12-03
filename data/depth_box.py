@@ -58,7 +58,7 @@ def trimmed_box(P, q=2.0):
     return np.sort(np.asarray(ext, float))[::-1]
 
 
-def target_sizes(target_dir, erode=3):
+def target_sizes(target_dir, erode=3, q=0.0):
     """camera-free size estimate for a refine.py target: each view's masked depth (internal/depth.npz, the
     512 px crops) lifted with that view's intrinsics only, a trimmed fitted box per view, the median of the
     per-view proportions. -> (proportions longest..shortest with longest 1, number of views) or (None, 0)"""
@@ -81,7 +81,8 @@ def target_sizes(target_dir, erode=3):
         idx = np.random.default_rng(0).choice(len(vv), min(N_PTS, len(vv)), replace=False)
         u, v, z = uu[idx].astype(float), vv[idx].astype(float), D[vv[idx], uu[idx]].astype(float)
         K = np.asarray(cam_K(cam, rig), float)
-        b = trimmed_box(np.stack([(u - K[0, 2]) / K[0, 0] * z, -(v - K[1, 2]) / K[1, 1] * z, -z], 1))
+        # q=0: no trimming along the box axes. The 2 % trim read thin plates ~0.6x too thin (results/depth_box/tune.md)
+        b = trimmed_box(np.stack([(u - K[0, 2]) / K[0, 0] * z, -(v - K[1, 2]) / K[1, 1] * z, -z], 1), q)
         if b is not None:
             per.append(prop(b))
     return (np.median(np.array(per), 0), len(per)) if per else (None, 0)
