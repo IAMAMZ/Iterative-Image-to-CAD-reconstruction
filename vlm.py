@@ -248,8 +248,17 @@ def views_text(views=None, desc=None):
 VIEWS_TEXT = views_text()
 
 
-def bbox_text(lo, hi, one_view=False, source=None):
+def bbox_text(lo, hi, one_view=False, source=None, sizes=None):
     size = [h - l for l, h in zip(lo, hi)]
+    if source == "depthview" and sizes is not None:   # refine.py --bbox-from depthview (round 0)
+        a, b, c = sizes
+        return (f"Measured from the depth maps (each photo on its own), the part's three overall sizes are "
+                f"about {a:.1f}, {b:.1f} and {c:.1f} units: longest, middle and shortest, i.e. proportions "
+                f"1 : {b / a:.2f} : {c / a:.2f}. These are measurements, not bounds (the shortest tends to read "
+                "slightly small). Which of your program's X, Y, Z axes each size runs along, judge from the photos. "
+                "Its exact position and overall scale do not matter; only shape and proportions are compared.")
+    if source == "depthview":                          # later rounds: the hull box, as before
+        source = "hull"
     if source == "hull":       # refine.py --bbox-from masks: no depth involved
         return (f"From the photo silhouettes (the space that projects inside every camera's "
                 f"outline), the part fits inside a box of about {size[0]:.1f} x {size[1]:.1f} x "
@@ -272,8 +281,9 @@ def bbox_text(lo, hi, one_view=False, source=None):
             f"Its exact position does not matter; only shape and size are compared.")
 
 
-def initial_prompt(lo, hi, view_desc=None, bbox_source=None):
-    return (f"Here is the target part.\n{views_text(desc=view_desc)}\n\n{bbox_text(lo, hi, source=bbox_source)}\n\n"
+def initial_prompt(lo, hi, view_desc=None, bbox_source=None, sizes=None):
+    return (f"Here is the target part.\n{views_text(desc=view_desc)}\n\n"
+            f"{bbox_text(lo, hi, source=bbox_source, sizes=sizes)}\n\n"
             "Look at the main body first (plate, block, L-shape, cylinder, steps), then "
             "holes, slots, cut-outs and fillets. Write a CadQuery program that rebuilds it. "
             "Start your reply with `CHANGE: structural - first version`.")
