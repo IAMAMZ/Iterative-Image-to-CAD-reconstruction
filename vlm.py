@@ -335,7 +335,7 @@ RESIDUAL_TEXT["signed_scale_shift"] = RESIDUAL_TEXT["signed"] + (
 def refine_prompt(program, lo, hi, cand_size=None, *, n_images=2, residual_table=None,
                   detail=False, kernel=None, qa_feedback=None, gsolver=None, bbox_source=None,
                   residual_images=("overlay", "depth"), views=None, detail_kind="residual",
-                  feedback=None, branch=None, view_desc=None):
+                  feedback=None, branch=None, view_desc=None, camfree=False):
     """The edit request. Which evidence goes in is decided by the arm (see refine.ARMS) and
     the ablation flags: `residual_images` lists the residual grids sent (images 3, 4, ...),
     `views` the cameras shown (None = all 4). view_desc: the target's own camera
@@ -343,7 +343,16 @@ def refine_prompt(program, lo, hi, cand_size=None, *, n_images=2, residual_table
     nv = len(view_desc or VIEW_DESC) if views is None else len(views)
     cams = "camera" if nv == 1 else f"{nv} cameras"
     lines = []
-    if n_images:
+    if n_images and camfree:     # refine.py --camfree: each view posed on its own (camfree.py)
+        lines += ["Image 1 is the TARGET part. Image 2 is our CURRENT reconstruction. The photo cameras "
+                  "are not known well enough to trust, so in EACH view our reconstruction is turned, moved "
+                  "and zoomed on its own to best match that photo's outline. Compare SHAPES (proportions, "
+                  "features, holes, steps), not where the part sits or how big it looks. In our program's "
+                  "axes, each view of image 2 sees our reconstruction from:",
+                  *[f'- {p} "{v}": {view_desc[v]}' for p, v in zip(GRID_POS, views or list(view_desc))],
+                  "The photos in image 1 show the same sides of the real part (the fit chose the pose; "
+                  "a symmetric part may be matched on a look-alike side)."]
+    elif n_images:
         lines += ["Image 1 is the TARGET part. Image 2 is our CURRENT reconstruction, rendered "
                   f"by the same {cams}.", views_text(views, view_desc)]
     lines += ["", bbox_text(lo, hi, one_view=views is not None and len(views) == 1,
@@ -363,8 +372,8 @@ def refine_prompt(program, lo, hi, cand_size=None, *, n_images=2, residual_table
             lines.append(f"Image {k} zooms into the largest residual: target | current | "
                          f"{detail_kind}.")
         what = "IoU 1.0 = perfect outline; " if "IoU" in residual_table.splitlines()[0] else ""
-        trust = "" if nv == 1 else ("weight = how much that camera is trusted, views that "
-                                    "disagree with the others count less")
+        trust = "" if nv == 1 or camfree else ("weight = how much that camera is trusted, views that "
+                                               "disagree with the others count less")
         note = f" ({what}{trust})".replace("; )", ")") if what or trust else ""
         lines += [f"Per-view numbers from {'the camera' if nv == 1 else f'all {nv} cameras'}"
                   f"{note}:", residual_table]

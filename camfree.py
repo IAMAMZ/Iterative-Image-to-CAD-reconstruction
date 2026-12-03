@@ -1,0 +1,237 @@
+"""Camera-free evidence and keep decision for refine.py --camfree.
+
+GT-free cameras are often wrong; then everything the loop renders "through the cameras" (the program next
+to each photo, the silhouette residuals, the keep decision) blames the shape for the camera's error.
+Here every view gets its own pose of the candidate (rotation, translation, zoom), fitted to that view's
+SAM mask; the views share only the shape. Offline (results/camfit_rescore) this score made the right
+keep/reject call on 73% of edits with consistency-picked cameras (the camera gate: 52%).
+
+repose(target, cand):  fits the per-view poses, then RE-RENDERS the candidate's views (renders/, depth.npz)
+  at those poses, so refine.py's own images, residual grids, zoom and residual table show the program
+  where it best matches each photo. The free score (mean silhouette IoU at the free poses) and the poses
+  go to <cand>/internal/camfree.json. Depth in these renders is not in the target's units (the zoom
+  rescales it), so --camfree runs use silhouettes only.
+
+    python camfree.py <target dir> <candidate dir>      # repose one built candidate, print its score
+"""
+import argparse
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+import trimesh
+from PIL import Image, ImageDraw
+from scipy.optimize import minimize
+
+import layout
+from rig import cam_K, load_rig_for
+
+COARSE, FINE, FINAL = 96, 160, 320     # silhouette sizes (px): start search, polish, final score
+FILE = "camfree.json"
+MIN_ELEV = 5.0       # deg, the IMAGES only: posed cameras look from above the part's XY plane (photos of a
+                     # part on a table, programs built Z-up); a flat part's outline is the same from below,
+                     # and a render of its underside next to a photo of its top would mislead the agent
+
+
+# ----------------------------------------------------------------- geometry
+def rotvec(w):
+    th = np.linalg.norm(w)
+    if th < 1e-12:
+        return np.eye(3)
+    k = w / th
+    K = np.array([[0, -k[2], k[1]], [k[2], 0, -k[0]], [-k[1], k[0], 0]])
+    return np.eye(3) + np.sin(th) * K + (1 - np.cos(th)) * K @ K
+
+
+def log_rot(R):
+    ang = np.arccos(np.clip((np.trace(R) - 1) / 2, -1, 1))
+    if ang < 1e-9:
+        return np.zeros(3)
+    if np.pi - ang < 1e-6:
+        w, v = np.linalg.eigh((R + np.eye(3)) / 2)
+        return v[:, np.argmax(w)] * np.pi
+    ax = np.array([R[2, 1] - R[1, 2], R[0, 2] - R[2, 0], R[1, 0] - R[0, 1]]) / (2 * np.sin(ang))
+    return ax * ang
+
+
+def _rot24():
+    out = []
+    for perm in ([0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]):
+        for sg in np.array(np.meshgrid([1, -1], [1, -1], [1, -1])).T.reshape(-1, 3):
+            R = np.zeros((3, 3))
+            R[range(3), perm] = sg
+            if np.linalg.det(R) > 0:
+                out.append(R)
+    return out
+
+
+R24 = _rot24()
+
+
+def place(V, x, c0):
+    """x[:7] = (rotation vector, move, log scale): rotate and scale about the part's centre c0, then move"""
+    return (V - c0) @ (np.exp(x[6]) * rotvec(x[:3])).T + c0 + x[3:6]
+
+
+def sil(V, F, c2w, K, size, src):
+    """exact silhouette of mesh (V in the normalised world) through an OpenGL camera, size x size px"""
+    f = size / src
+    Xc = (V - c2w[:3, 3]) @ c2w[:3, :3]
+    z = -Xc[:, 2]
+    img = Image.new("L", (size, size), 0)
+    if (z <= 1e-6).all():
+        return np.zeros((size, size), bool)
+    zs = np.where(z > 1e-6, z, np.nan)
+    u = f * (K[0][0] * Xc[:, 0] / zs + K[0][2])
+    v = f * (-K[1][1] * Xc[:, 1] / zs + K[1][2])
+    d = ImageDraw.Draw(img)
+    for tri in F:
+        if (z[tri] > 1e-6).all():
+            d.polygon([(float(u[i]), float(v[i])) for i in tri], fill=1)
+    return np.array(img, bool)
+
+
+def iou(a, b):
+    u = (a | b).sum()
+    return float((a & b).sum() / u) if u else 0.0
+
+
+# ----------------------------------------------------------------- target + fit
+class Target:
+    def __init__(self, tdir: Path):
+        self.rig = load_rig_for(tdir)
+        info = json.loads(layout.info(tdir).read_text())
+        self.norm = info["normalization"]
+        self.c = np.asarray(self.norm["center"], float)
+        self.s = float(self.norm["scale"])
+        self.src = max(self.rig["width"], self.rig["height"])
+        self.cams, self.low = {}, {}
+        for cam in self.rig["cameras"]:
+            mp = layout.render(tdir, cam["name"], "_mask")
+            if mp.exists():
+                m = np.array(Image.open(mp).convert("L")) > 127
+                self.cams[cam["name"]] = (np.asarray(cam["pose_c2w"], float), np.asarray(cam_K(cam, self.rig), float))
+                self.low[cam["name"]] = {sz: np.array(Image.fromarray(m).resize((sz, sz), Image.NEAREST))
+                                         for sz in (COARSE, FINE, FINAL)}
+
+
+def free_fit(T: Target, V, F, warm=None, up=True):
+    """per view: the pose x (8: rotation vector, move, log scale, log zoom) that best fits that view's mask.
+    Cold: 24 axis-aligned starts, the best 3 polished. Warm ({view: x} of the current program): x polished,
+    plus the best coarse start if it beats x by 0.02. up: poses from above the table only (MIN_ELEV, Z-up
+    starts; for the images); up=False: any pose, all 24 starts (the judge). -> {view: (IoU at FINAL px, x)}"""
+    c0 = (V.min(0) + V.max(0)) / 2
+    out = {}
+    for n, (c2w, K) in T.cams.items():
+        def cost(x, sz):
+            R, s_ = rotvec(x[:3]), np.exp(x[6])
+            d = R.T @ (c2w[:3, 3] - c0 - x[3:6]) / s_          # camera, in the unmoved part's frame
+            elev = np.degrees(np.arcsin(np.clip(d[2] / (np.linalg.norm(d) + 1e-12), -1, 1)))
+            if up and elev < MIN_ELEV:
+                return 1.0 + (MIN_ELEV - elev) / 90            # from below: never chosen
+            Kx = K.copy()
+            Kx[0, 0] *= np.exp(x[7])
+            Kx[1, 1] *= np.exp(x[7])
+            return 1 - iou(sil(place(V, x, c0), F, c2w, Kx, sz, T.src), T.low[n][sz])
+        coarse = sorted(((cost(np.r_[log_rot(h), 0, 0, 0, 0, 0.0], COARSE), np.r_[log_rot(h), 0, 0, 0, 0, 0.0])
+                         for h in R24 if not up or h[2, 2] > 0.5), key=lambda s: s[0])   # up: Z stays up
+        if warm and n in warm:
+            xw = np.asarray(warm[n], float)
+            cw = cost(xw, COARSE)
+            starts, fev = [xw] + [x for c, x in coarse[:1] if c < cw - 0.02], 400
+        else:
+            starts, fev = [x for _, x in coarse[:3]], 600
+        best = None
+        for x0 in starts:
+            r = minimize(lambda x: cost(x, FINE), x0, method="Powell", options={"maxfev": fev, "xtol": 1e-3, "ftol": 1e-4})
+            if best is None or r.fun < best[0]:
+                best = (r.fun, r.x)
+        out[n] = (1 - cost(best[1], FINAL), best[1])
+    return out
+
+
+def posed_camera(c2w, K, x, c0):
+    """the camera that sees the UNMOVED part as camera c2w sees the part placed by x (same image)"""
+    R, s, t = rotvec(x[:3]), np.exp(x[6]), x[3:6]
+    o = c2w[:3, 3]
+    P = np.eye(4)
+    P[:3, :3] = R.T @ c2w[:3, :3]
+    P[:3, 3] = c0 + R.T @ (o - c0 - t) / s
+    Kp = np.array(K, float).copy()
+    Kp[0, 0] *= np.exp(x[7])
+    Kp[1, 1] *= np.exp(x[7])
+    return P, Kp
+
+
+def _axes(v, thresh=0.4):
+    order = np.argsort(-np.abs(v))
+    return "".join(f"{'+' if v[i] > 0 else '-'}{'XYZ'[i]}" for i in order[:2] if i == order[0] or abs(v[i]) >= thresh)
+
+
+def view_desc(P, c0) -> str:
+    """where a posed camera sees the part from, in the program's axes (as data/realcad_targets.view_desc)"""
+    d = (P[:3, 3] - c0) / np.linalg.norm(P[:3, 3] - c0)
+    elev = np.degrees(np.arcsin(np.clip(d[2], -1, 1)))
+    return (f"seen from {_axes(d)}, {elev:.0f} deg above the XY plane; "
+            f"image right ~ {_axes(P[:3, 0])}, image up ~ {_axes(P[:3, 1])}")
+
+
+def repose(target_dir: Path, cand_dir: Path, warm=None) -> dict:
+    """fit the per-view poses (from above the table), re-render cand_dir's views at them, and compute the keep
+    score (judge_score) -> {"free", "views", "shown_iou", "poses", "view_desc"}"""
+    from generate_solid import render_mesh
+    T = Target(target_dir)
+    mesh = trimesh.load(cand_dir / "solid.stl", force="mesh")
+    V = (np.asarray(mesh.vertices, float) - T.c) * T.s
+    F = np.asarray(mesh.faces)
+    fit = free_fit(T, V, F, warm)
+    c0 = (V.min(0) + V.max(0)) / 2
+    rig = dict(T.rig, cameras=[])
+    desc = {}
+    for cam in T.rig["cameras"]:
+        if cam["name"] in fit:
+            P, Kp = posed_camera(*T.cams[cam["name"]], fit[cam["name"]][1], c0)
+            rig["cameras"].append(dict(cam, pose_c2w=P.tolist(), K=Kp.tolist()))
+            desc[cam["name"]] = view_desc(P, c0)
+    # depth: wide planes, the zoom moves the posed camera nearer or farther
+    rig["znear"], rig["zfar"] = min(rig["znear"], 1e-3), max(rig["zfar"], 1e3)
+    info = json.loads(layout.info(cand_dir).read_text())
+    render_mesh(mesh, cand_dir, rig, T.norm, info)
+    js = judge_score(target_dir, cand_dir)
+    out = {"free": js["free"], "views": js["views"],          # the keep score (any pose, cold)
+           "shown_iou": {n: round(float(v), 4) for n, (v, _) in fit.items()},   # at the posed images
+           "poses": {n: [float(a) for a in x] for n, (_, x) in fit.items()}, "view_desc": desc}
+    layout.internal(cand_dir, FILE).write_text(json.dumps(out, indent=1))
+    return out
+
+
+def judge_score(target_dir: Path, cand_dir: Path) -> dict:
+    """the keep score, exactly as validated offline (results/camfit_rescore: 73% right per-round calls with
+    picked cameras, 56% with VGGT's, 77% with GT-fit; results/camfree/offline_check.md: a variant with
+    warm starts, Z-up poses and a 0.005 margin fell to 58/42/77%): a COLD fit per view, any pose, 24 starts.
+    Deterministic for a given program, so an unchanged program gets the same score. -> {"free", "views"}"""
+    T = Target(target_dir)
+    mesh = trimesh.load(cand_dir / "solid.stl", force="mesh")
+    V = (np.asarray(mesh.vertices, float) - T.c) * T.s
+    fit = free_fit(T, V, np.asarray(mesh.faces), up=False)
+    return {"free": float(np.mean([v for v, _ in fit.values()])),
+            "views": {n: round(float(v), 4) for n, (v, _) in fit.items()}}
+
+
+def load(cand_dir: Path):
+    p = layout.internal(cand_dir, FILE)
+    return json.loads(p.read_text()) if p.exists() else None
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("target", type=Path)
+    ap.add_argument("candidate", type=Path)
+    a = ap.parse_args()
+    r = repose(a.target, a.candidate)
+    print(json.dumps({k: r[k] for k in ("free", "views")}, indent=1))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

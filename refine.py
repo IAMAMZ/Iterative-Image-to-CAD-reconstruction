@@ -67,6 +67,7 @@ from geo_check import (DEPTH_GAIN_SCALE, SIGNALS, TRUSTED, edit_delta, geo_accep
                        weighted_means)
 import layout
 import compare as compare_mod
+import camfree
 import mask_fit
 import progress
 import report
@@ -76,6 +77,7 @@ from summarize_runs import normalize_program
 from view_weights import DEPTH_TOL, FIXED_V_OFFSET, V_OFFSET, measure_bbox, view_weights
 
 ROOT = Path(__file__).parent
+CAMFREE = False      # --camfree (set in main): per-view free poses for the evidence and the keep decision
 RUNS = ROOT / "runs"          # default home of run folders (git-ignored)
 GRID_VIEWS = layout.grid_views()   # the 4 rig cameras, 2x2 grid order
 BUILD_TIMEOUT = 180  # seconds; model-written code can be pathological
@@ -233,9 +235,12 @@ def settings(backend: str) -> dict:
     return out
 
 
-def score(target_dir: Path, cand_dir: Path, weights=None, views=None, signal="both"):
+def score(target_dir: Path, cand_dir: Path, weights=None, views=None, signal="both", warm=None):
     """Render-compare a built candidate. The checker (geo score, w_iou, table) sees only
-    `views` (None = all) and `signal`; report["mean_iou"] stays the all-view mean."""
+    `views` (None = all) and `signal`; report["mean_iou"] stays the all-view mean.
+    --camfree: the candidate's views are first re-rendered at per-view free poses (camfree.repose,
+    warm-started from `warm` = the current program's poses), so everything below sees those."""
+    cf = camfree.repose(target_dir, cand_dir, warm) if CAMFREE else None
     rep = restrict(compare(target_dir, cand_dir, cand_dir / layout.DIFF), views)
     try:
         e3d = evaluate(target_dir, cand_dir)
@@ -246,7 +251,8 @@ def score(target_dir: Path, cand_dir: Path, weights=None, views=None, signal="bo
     w_iou, w_depth = weighted_means(rep, weights)
     return {"dir": cand_dir, "report": rep, "e3d": e3d, "size": size, "info": info,
             "geo_score": geo_score(rep, weights, signal=signal), "w_iou": w_iou, "w_depth": w_depth,
-            "src": (cand_dir / "program.py").read_text()}
+            "src": (cand_dir / "program.py").read_text(),
+            **({"free": cf["free"], "camfree": cf} if cf else {})}
 
 
 def gsolver_table(target_dir: Path, cand_dir: Path) -> str:
@@ -562,6 +568,7 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
          "mean_iou": cur["report"]["mean_iou"],
          "w_iou": cur["w_iou"], "depth_mae": cur["report"]["mean_depth_mae"],
          "geo_score": cur["geo_score"], **cur["e3d"],
+         **({"free": cur["free"], "free_views": cur["camfree"]["views"]} if CAMFREE else {}),
          **({"mask_fit": fit0} if fit0 else {})})
     best_geo, best_any = cur, cur          # GT-free and oracle choice of the best state
     br = Branch(opts.patience if gate else 0, cur)   # cur is always br.head
@@ -660,7 +667,8 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
             gsolver=gsolver_table(target_dir, cur["dir"]) if spec["gsolver"] else None,
             residual_images=kinds, views=views,
             detail_kind=DETAIL_LABEL[zoom] if detail else "residual", feedback=fb_text,
-            branch=branch, view_desc=agent.view_desc, bbox_source=bbox_source)
+            branch=branch, bbox_source=bbox_source,
+            view_desc=cur["camfree"]["view_desc"] if CAMFREE else agent.view_desc, camfree=CAMFREE)
         status, n_tries, tr, (tag, why) = agent.write_program(
             msg, images, rd, target_dir, center, allow_no_change=True, tried=tried)
         row.update(status=status, attempts=n_tries, repairs_used=n_tries - 1,
@@ -674,7 +682,8 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
             stop = "no_change"
             row.update(accepted=False, verdict=None, stop=stop)
         elif status == "ok":
-            new = score(target_dir, rd, w, views, gsig)
+            new = score(target_dir, rd, w, views, gsig,
+                        warm=cur["camfree"]["poses"] if CAMFREE else None)
             if opts.mask_fit:      # fit the candidate first: the check judges its shape
                 fitted, cand_center, fd = mask_fit_step(
                     target_dir, new, rd / "mask_fit", center, w, views, gsig,
@@ -689,6 +698,11 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
             base, base_round = br.anchor, br.anchor_round   # = cur unless on a branch
             geo_keep, geo_d = geo_accept(base["report"], new["report"], w, signal=gsig,
                                          depth_gain_scale=opts.depth_gain_scale)
+            if CAMFREE:     # keep iff the mean silhouette IoU at per-view free poses rises (camfree.judge_score)
+                geo_keep = new["free"] > base["free"]
+                geo_d = {**geo_d, "gain": new["free"] - base["free"], "inconclusive": False,
+                         "reason": None if geo_keep else "free-pose silhouette score did not rise",
+                         "free_before": base["free"], "free_after": new["free"]}
             a, b = base["e3d"].get("iou3d"), new["e3d"].get("iou3d")
             judge_d = None
             mode = spec["accept"]
@@ -751,6 +765,7 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
                        geo_inconclusive=geo_d["inconclusive"],
                        vlm_decision=None if judge_d is None else judge_d["keep"],
                        mean_iou=new["report"]["mean_iou"], w_iou=new["w_iou"],
+                       **({"free": new["free"], "free_views": new["camfree"]["views"]} if CAMFREE else {}),
                        depth_mae=new["report"]["mean_depth_mae"], geo_score=new["geo_score"],
                        kernel_warnings=len(new["info"].get("ops", {}).get("warnings", [])),
                        **new["e3d"], iou3d_before=a)
@@ -1012,6 +1027,11 @@ def main(argv=None):
     ap.add_argument("--views", default="all", choices=["all", "worst"],
                     help="worst: use only the view where the round-0 program is most wrong, for "
                          "the agent's images and table and for the check (weights off)")
+    ap.add_argument("--camfree", action="store_true",
+                    help="geo arm, GT-free cameras: every view of the program is posed on its own to fit that "
+                         "photo's mask (camfree.py); the agent sees those renders and silhouette residuals, and an "
+                         "edit is kept iff the mean free-pose IoU rises. Implies --geo-signal mask, --feedback "
+                         "text (edit-effect images would compare two different poses); not with --mask-fit")
     ap.add_argument("--feedback", default="image", choices=["none", "text", "image"],
                     help="edit feedback (docs/FEEDBACK_PLAN.md): text = attempt log of edits "
                          "not kept since the last kept one, round history and repeat guard; "
@@ -1046,6 +1066,14 @@ def main(argv=None):
     if args.residual_view == "signed" and args.geo_signal == "mask":
         ap.error("--residual-view signed shows the depth error; it needs --geo-signal both or "
                  "depth")
+    if args.camfree:
+        if args.arm not in ("geo",) or args.mask_fit or args.patience:
+            ap.error("--camfree is for --arm geo, without --mask-fit and --patience")
+        args.geo_signal, args.gate_signal, args.residual_view, args.depth_align = "mask", "same", "split", "none"
+        if args.feedback == "image":
+            args.feedback = "text"
+        global CAMFREE
+        CAMFREE = True
     if args.mask_fit and args.patience:
         ap.error("--mask-fit needs --patience 0 (a fitted edit moves the build centre)")
     if args.depth_align != "none" and args.geo_signal == "mask":
