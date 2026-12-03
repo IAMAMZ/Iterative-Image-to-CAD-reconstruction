@@ -17,6 +17,8 @@ import camfit_rescore as cr  # noqa: E402
 
 HERE = Path(__file__).parent
 TIE = 0.02
+NAME = sys.argv[1] if len(sys.argv) > 1 else "dbjudge"   # run name: runs/*_<NAME>_part*
+SUF = "" if NAME == "dbjudge" else "_" + NAME
 
 
 def aln(args):
@@ -26,7 +28,7 @@ def aln(args):
 
 def main():
     rows, skipped = [], []
-    for run in sorted(ROOT.glob("runs/*_dbjudge_part*")):
+    for run in sorted(ROOT.glob(f"runs/*_{NAME}_part*")):
         cfg = json.loads((run / "config.json").read_text())
         for pid in cfg["targets"]:
             geo = run / "parts" / pid / "geo"
@@ -48,7 +50,7 @@ def main():
     with ProcessPoolExecutor(10) as ex:
         for k, v in zip(paths, ex.map(aln, paths)):
             paths[k] = v
-    L = ["# --camfree loop with the depth-box judge, 8 parts", "",
+    L = [f"# --camfree loop with the depth-box judge, 8 parts ({NAME})", "",
          "Targets `realcad_test50_v2_pc` (new SAM masks, re-run VGGT, consistency-picked cameras; no GT). Gemini 3.8 "
          "Flash writes round 0 (`init_r0/`) (results/camfree/init_r0, same as the --camfree run) and 6 edit rounds (`launch.sh`, --judge depthbox). Score: `aln` = 3D IoU after a similarity "
          "alignment to the GT CAD (analysis only).", "",
@@ -90,8 +92,8 @@ def main():
           f"rejected {dec['wr']}/{dec['w']}; {dec['tie']} ties.", "",
           f"Gemini cost: ${sum(r['cost'] for r in rows):.2f} (round 0 not included)."]
     md = "\n".join(L) + "\n"
-    (HERE / "README.md").write_text(md, encoding="utf-8")
-    with open(HERE / "scores.csv", "w", newline="", encoding="utf-8") as f:
+    (HERE / f"README{SUF}.md").write_text(md, encoding="utf-8")
+    with open(HERE / f"scores{SUF}.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["path", "part", "aln"])
         w.writerows([(p, part, round(v, 4)) for (p, part), v in paths.items()])
