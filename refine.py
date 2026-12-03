@@ -1060,6 +1060,8 @@ def main(argv=None):
                     help="with --camfree, the keep decision: sil = mean free-pose silhouette IoU rises; depthbox = "
                          "the program's box proportions match the camera-free depth sizes better (data/depth_box.py), "
                          "the depth relief deciding near-ties (results/judge_bench)")
+    ap.add_argument("--box-tie", type=float, default=0.01,
+                    help="--judge depthbox: box-IoU changes within this go to the relief score")
     ap.add_argument("--feedback", default="image", choices=["none", "text", "image"],
                     help="edit feedback (docs/FEEDBACK_PLAN.md): text = attempt log of edits "
                          "not kept since the last kept one, round history and repeat guard; "
@@ -1100,8 +1102,8 @@ def main(argv=None):
         args.geo_signal, args.gate_signal, args.residual_view, args.depth_align = "mask", "same", "split", "none"
         if args.feedback == "image":
             args.feedback = "text"
-        global CAMFREE, JUDGE
-        CAMFREE, JUDGE = True, args.judge
+        global CAMFREE, JUDGE, BOX_TIE
+        CAMFREE, JUDGE, BOX_TIE = True, args.judge, args.box_tie
     elif args.judge != "sil":
         ap.error("--judge depthbox needs --camfree")
     if args.mask_fit and args.patience:
