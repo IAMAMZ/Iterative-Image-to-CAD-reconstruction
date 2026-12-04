@@ -104,7 +104,7 @@ def default_model(backend: str) -> str:
 
 
 def chat(messages, model=None, think=False, temperature=1.0, num_ctx=16384,
-         max_tokens=2500, deadline=480, backend=DEFAULT_BACKEND):
+         max_tokens=2500, deadline=900, backend=DEFAULT_BACKEND):
     """messages: [{"role", "content", "images": [png bytes, ...]}] -> (reply text, stats)."""
     if backend not in BACKENDS:
         raise ValueError(f"unknown backend {backend!r}; choose from {sorted(BACKENDS)}")
