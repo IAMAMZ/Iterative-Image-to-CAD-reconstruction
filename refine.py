@@ -78,7 +78,10 @@ from view_weights import DEPTH_TOL, FIXED_V_OFFSET, V_OFFSET, measure_bbox, view
 
 ROOT = Path(__file__).parent
 CAMFREE = False      # --camfree (set in main): per-view free poses for the evidence and the keep decision
-JUDGE = "sil"        # --judge (with --camfree): "sil" free-pose silhouettes, "depthbox" depth-box proportions
+JUDGE = "sil"        # --judge (with --camfree): "sil" free-pose silhouettes, "depthbox" depth-box proportions,
+                     # "boxsil" box change + SIL_W x face-resting outline change
+SIL_W = 2.0          # --judge boxsil: raw-change weight of the outline (results/judge_bench/combo_variants.md: 73.6%
+                     # right real decisions held out vs 66% for the box alone)
 BOX_TIE = 0.01       # --judge depthbox: within this box-IoU change the relief score decides (results/judge_bench)
 RUNS = ROOT / "runs"          # default home of run folders (git-ignored)
 GRID_VIEWS = layout.grid_views()   # the 4 rig cameras, 2x2 grid order
@@ -243,8 +246,10 @@ def score(target_dir: Path, cand_dir: Path, weights=None, views=None, signal="bo
     --camfree: the candidate's views are first re-rendered at per-view free poses (camfree.repose,
     warm-started from `warm` = the current program's poses), so everything below sees those."""
     cf = camfree.repose(target_dir, cand_dir, warm, judge=JUDGE == "sil") if CAMFREE else None
-    if cf and JUDGE == "depthbox":
+    if cf and JUDGE in ("depthbox", "boxsil"):
         cf["box"] = camfree.depthbox_score(target_dir, cand_dir)
+    if cf and JUDGE == "boxsil":
+        cf["sil_face"] = camfree.sil_face_score(target_dir, cand_dir)
     rep = restrict(compare(target_dir, cand_dir, cand_dir / layout.DIFF), views)
     try:
         e3d = evaluate(target_dir, cand_dir)
@@ -572,7 +577,8 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
          "mean_iou": cur["report"]["mean_iou"],
          "w_iou": cur["w_iou"], "depth_mae": cur["report"]["mean_depth_mae"],
          "geo_score": cur["geo_score"], **cur["e3d"],
-         **({"free": cur["free"], "free_views": cur["camfree"]["views"], "box": cur["camfree"].get("box")}
+         **({"free": cur["free"], "free_views": cur["camfree"]["views"], "box": cur["camfree"].get("box"),
+             "sil_face": cur["camfree"].get("sil_face")}
             if CAMFREE else {}),
          **({"mask_fit": fit0} if fit0 else {})})
     best_geo, best_any = cur, cur          # GT-free and oracle choice of the best state
@@ -708,6 +714,14 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
                 geo_d = {**geo_d, "gain": new["free"] - base["free"], "inconclusive": False,
                          "reason": None if geo_keep else "free-pose silhouette score did not rise",
                          "free_before": base["free"], "free_after": new["free"]}
+            if CAMFREE and JUDGE == "boxsil":     # proportions from depth + the outline resting on a face
+                bb, bn = base["camfree"]["box"], new["camfree"]["box"]
+                sb, sn = base["camfree"]["sil_face"], new["camfree"]["sil_face"]
+                gain = ((bn or 0) - (bb or 0)) + SIL_W * (sn - sb)
+                geo_keep = gain > 0
+                geo_d = {**geo_d, "box_before": bb, "box_after": bn, "sil_face_before": sb, "sil_face_after": sn,
+                         "decided_by": "boxsil", "gain": gain,
+                         "reason": None if geo_keep else "depth-box proportions + outline did not improve"}
             if CAMFREE and JUDGE == "depthbox":   # proportions from depth; near-ties go to the relief score
                 bb, bn = base["camfree"]["box"], new["camfree"]["box"]
                 gd = {"box_before": bb, "box_after": bn}
@@ -786,7 +800,8 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
                        vlm_decision=None if judge_d is None else judge_d["keep"],
                        mean_iou=new["report"]["mean_iou"], w_iou=new["w_iou"],
                        **({"free": new["free"], "free_views": new["camfree"]["views"], "box": new["camfree"].get("box"),
-                           "relief": new["camfree"].get("relief"), "decided_by": geo_d.get("decided_by")}
+                           "relief": new["camfree"].get("relief"), "sil_face": new["camfree"].get("sil_face"),
+                           "decided_by": geo_d.get("decided_by")}
                           if CAMFREE else {}),
                        depth_mae=new["report"]["mean_depth_mae"], geo_score=new["geo_score"],
                        kernel_warnings=len(new["info"].get("ops", {}).get("warnings", [])),
@@ -1056,10 +1071,11 @@ def main(argv=None):
                          "photo's mask (camfree.py); the agent sees those renders and silhouette residuals, and an "
                          "edit is kept iff the mean free-pose IoU rises. Implies --geo-signal mask, --feedback "
                          "text (edit-effect images would compare two different poses); not with --mask-fit")
-    ap.add_argument("--judge", default="sil", choices=["sil", "depthbox"],
+    ap.add_argument("--judge", default="sil", choices=["sil", "depthbox", "boxsil"],
                     help="with --camfree, the keep decision: sil = mean free-pose silhouette IoU rises; depthbox = "
                          "the program's box proportions match the camera-free depth sizes better (data/depth_box.py), "
-                         "the depth relief deciding near-ties (results/judge_bench)")
+                         "the depth relief deciding near-ties (results/judge_bench); boxsil = box change + 2 x the "
+                         "change of the outline at poses resting on a face (results/judge_bench/combo_variants.md)")
     ap.add_argument("--box-tie", type=float, default=0.01,
                     help="--judge depthbox: box-IoU changes within this go to the relief score")
     ap.add_argument("--feedback", default="image", choices=["none", "text", "image"],
