@@ -320,6 +320,17 @@ def depthbox_score(target_dir: Path, cand_dir: Path):
     return float(depth_box.box_iou(np.sort(ext)[::-1], pr))
 
 
+def sil_face_score(target_dir: Path, cand_dir: Path, tilt=10.0):
+    """mean outline IoU at per-view poses resting on a face (any view direction, some program axis within `tilt`
+    deg of the table normal); the lightest search, as scored in results/judge_bench (polish 2, 250 evaluations,
+    7 pose numbers). Deterministic for a given program."""
+    T = Target(target_dir)
+    mesh = trimesh.load(cand_dir / "solid.stl", force="mesh")
+    V = (np.asarray(mesh.vertices, float) - T.c) * T.s
+    fit = free_fit(T, V, np.asarray(mesh.faces), up=False, tilt=tilt, polish=2, fev=250, dims=[0, 1, 2, 3, 4, 5, 7])
+    return float(np.mean([v for v, _ in fit.values()]))
+
+
 _REND = None
 
 
