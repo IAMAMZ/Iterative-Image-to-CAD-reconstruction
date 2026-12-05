@@ -8,3 +8,5 @@ round 2 0.918 (rejected). Then every call failed:
 - launch2.sh: RemoteProtocolError (server dropped the connection) and 429 (rate limit / capacity) on every call for
   28 minutes, on the global endpoint. Stopped. Retry later, one part at a time.
 - launch3.sh (same, one part at a time, later the same day): the first call on 00051954 got RemoteProtocolError twice in a row; stopped. No edit finished.
+- launch4/5 (64k cap, 30-min calls): 00051954 rounds 1-2 kept (aln 0.363 -> 0.780 -> 0.891), round 3 failed (3 cut-off attempts at the 32k cap, ~$1.4), stopped in round 4 (429s). Round 2 cost ~$3.3 (5 calls, 3 cut off with no answer).
+- launch6 (no retries, --repairs 0, 64k cap): both parts ended on their first call with 429 RESOURCE_EXHAUSTED (not billed).
