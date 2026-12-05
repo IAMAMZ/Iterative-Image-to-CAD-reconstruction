@@ -28,8 +28,9 @@ RETRY_STATUS = {429, 500, 502, 503, 504}
 NETWORK_ERRORS = ("Timeout", "Connect", "RemoteProtocol", "ReadError", "WriteError",
                   "NetworkError")
 EMPTY_RETRIES = 2    # re-ask when the reply has no text (e.g. a hallucinated function_call)
-# VERTEX_NO_RETRY=1: never re-send a call (no error retries, no empty-reply re-asks): expensive models,
-# where a failed or cut-off call is billed and a re-send usually fails the same way
+# VERTEX_NO_RETRY=1: never re-send a billed call (no empty-reply re-asks, no retries after timeouts / dropped
+# connections / 5xx): expensive models, where a failed or cut-off call is billed and a re-send usually fails
+# the same way. 429s are still retried, up to VERTEX_429_RETRIES (default 3), since they are not billed
 
 
 def _no_retry() -> bool:
@@ -150,15 +151,18 @@ def _retryable(exc) -> bool:
 
 
 def _generate(client, model, contents, gen_cfg):
-    retries = 0 if _no_retry() else RETRIES
+    no_retry = _no_retry()
+    # with VERTEX_NO_RETRY only a 429 is retried (rejected before the model runs, so not billed), at most
+    # VERTEX_429_RETRIES times (default 3); every other error ends the call
+    retries = int(os.environ.get("VERTEX_429_RETRIES") or 3) if no_retry else RETRIES
     for attempt in range(retries + 1):
         try:
             return client.models.generate_content(model=model, contents=contents, config=gen_cfg)
         except Exception as e:  # noqa: BLE001 - SDK raises several error types
-            if not _retryable(e) or attempt == retries:
+            if not _retryable(e) or attempt == retries or (no_retry and _status(e) != 429):
                 raise
             wait = min(60, 2 ** attempt * 5) * random.uniform(0.8, 1.2)  # jitter: parallel
-            print(f"  [vertex] {_status(e) or type(e).__name__}: retry {attempt + 1}/{RETRIES} "
+            print(f"  [vertex] {_status(e) or type(e).__name__}: retry {attempt + 1}/{retries} "
                   f"in {wait:.0f}s", flush=True)                       # runs don't sync up
             time.sleep(wait)
 
