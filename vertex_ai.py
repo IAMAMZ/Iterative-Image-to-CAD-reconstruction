@@ -180,6 +180,11 @@ def chat(messages, model, think, temperature, num_ctx, max_tokens, deadline):
         tok["out"] += (getattr(usage, "candidates_token_count", None) or 0) + \
                       (getattr(usage, "thoughts_token_count", None) or 0)
         text = _text(resp)
+        cands = getattr(resp, "candidates", None)
+        if not text.strip() and cands and "MAX_TOKENS" in str(getattr(cands[0], "finish_reason", "") or ""):
+            # thought up to the output cap without answering (billed in full); logged so a watcher can stop the run
+            print(f"  [vertex] cut off at the output cap ({cfg['max_output_tokens']} tokens) with no answer",
+                  flush=True)
         if text.strip() or empty == EMPTY_RETRIES:
             break
         empty += 1
