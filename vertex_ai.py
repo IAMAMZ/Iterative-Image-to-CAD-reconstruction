@@ -28,6 +28,12 @@ RETRY_STATUS = {429, 500, 502, 503, 504}
 NETWORK_ERRORS = ("Timeout", "Connect", "RemoteProtocol", "ReadError", "WriteError",
                   "NetworkError")
 EMPTY_RETRIES = 2    # re-ask when the reply has no text (e.g. a hallucinated function_call)
+# VERTEX_NO_RETRY=1: never re-send a call (no error retries, no empty-reply re-asks): expensive models,
+# where a failed or cut-off call is billed and a re-send usually fails the same way
+
+
+def _no_retry() -> bool:
+    return os.environ.get("VERTEX_NO_RETRY", "").strip() not in ("", "0")
 EMPTY_PLACEHOLDER = "(empty reply)"
 
 
@@ -144,11 +150,12 @@ def _retryable(exc) -> bool:
 
 
 def _generate(client, model, contents, gen_cfg):
-    for attempt in range(RETRIES + 1):
+    retries = 0 if _no_retry() else RETRIES
+    for attempt in range(retries + 1):
         try:
             return client.models.generate_content(model=model, contents=contents, config=gen_cfg)
         except Exception as e:  # noqa: BLE001 - SDK raises several error types
-            if not _retryable(e) or attempt == RETRIES:
+            if not _retryable(e) or attempt == retries:
                 raise
             wait = min(60, 2 ** attempt * 5) * random.uniform(0.8, 1.2)  # jitter: parallel
             print(f"  [vertex] {_status(e) or type(e).__name__}: retry {attempt + 1}/{RETRIES} "
@@ -185,7 +192,7 @@ def chat(messages, model, think, temperature, num_ctx, max_tokens, deadline):
             # thought up to the output cap without answering (billed in full); logged so a watcher can stop the run
             print(f"  [vertex] cut off at the output cap ({cfg['max_output_tokens']} tokens) with no answer",
                   flush=True)
-        if text.strip() or empty == EMPTY_RETRIES:
+        if text.strip() or empty >= (0 if _no_retry() else EMPTY_RETRIES):
             break
         empty += 1
     finish = None
