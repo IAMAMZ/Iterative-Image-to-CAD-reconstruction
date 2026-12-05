@@ -10,6 +10,7 @@ Every backend returns (reply text, stats) with token counts, so runs can be cost
 import base64
 import hashlib
 import json
+import os
 import random
 import re
 import time
@@ -109,6 +110,8 @@ def chat(messages, model=None, think=False, temperature=1.0, num_ctx=16384,
     if backend not in BACKENDS:
         raise ValueError(f"unknown backend {backend!r}; choose from {sorted(BACKENDS)}")
     model = model or default_model(backend)
+    # VLM_DEADLINE_S overrides the per-call limit (slow models such as Carbon with a large output cap)
+    deadline = float(os.environ.get("VLM_DEADLINE_S") or deadline)
     return BACKENDS[backend](messages, model, think, temperature, num_ctx, max_tokens, deadline)
 
 
