@@ -10,14 +10,18 @@ import camfit_rescore as cr  # noqa: E402
 rce = cr.rce
 
 R = ROOT / "runs"
-ITEMS = {"00017637": [("round 0 (one-shot)", R / "2026-12-05_carbon_oneshot_part1/parts/00017637/init")]
-         + [(f"round {d.name[6:8].lstrip('0')} ({d.name[9:]})", d)
-            for d in sorted((R / "2026-12-05_carbon_oneshot_part1/parts/00017637/geo").glob("round_*"))],
-         "00010397": [("round 0 (one-shot)", R / "2026-12-05_carbon_oneshot_part2/parts/00010397/init")]}
-extra = Path(__file__).parents[1] / "carbon_plain/runs"          # images-only one-shots, when present
-for pid in ITEMS:
-    if (extra / pid / "solid.stl").exists():
-        ITEMS[pid].append(("photos only, one-shot", extra / pid))
+extra = Path(__file__).parents[1] / "carbon_plain/runs"          # images-only one-shots
+ITEMS = {}
+for run in sorted(R.glob("2026-12-0*_carbon_oneshot_part*")):    # first-run inputs: round 0 (+ edit rounds)
+    for part in sorted((run / "parts").iterdir()):
+        if not (part / "init/solid.stl").exists():
+            continue
+        ITEMS.setdefault(part.name, []).append(("first-run inputs, one-shot", part / "init"))
+        ITEMS[part.name] += [(f"round {d.name[6:8].lstrip('0')} ({d.name[9:]})", d)
+                             for d in sorted((part / "geo").glob("round_*")) if (d / "solid.stl").exists()]
+for d in sorted(extra.iterdir()):
+    if (d / "solid.stl").exists():
+        ITEMS.setdefault(d.name, []).insert(0, ("photos only, one-shot", d))
 OUT = "viewer.html"
 if os.environ.get("ONLY_PLAIN"):     # just the photos-only programs (faster), into viewer_plain.html
     ITEMS = {k: [t for t in v if t[0].startswith("photos")] for k, v in ITEMS.items()}

@@ -8,8 +8,8 @@ export VERTEX_MAX_OUTPUT_TOKENS=65536 VLM_DEADLINE_S=1800 VERTEX_NO_RETRY=1
 PY=/c/Users/metom/miniconda3/envs/image-to-cad/python.exe
 T=data/generated/targets/realcad_test50_v2_pc
 LIMIT='cut off at the output cap|(^|[^0-9.])504([^0-9]|$)|DEADLINE_EXCEEDED|Timeout|timed out|STOP:'
-i=3
-for p in 00010361 00052829 00007186 00016424; do
+i=${I0:-3}
+for p in ${PARTS:-00010361 00052829 00007186 00016424}; do
   if [ ! -f results/carbon_plain/runs/$p/stats.json ]; then     # skip steps already done (resume)
   echo "$(date +%T) $p photos only"
   $PY -X utf8 results/carbon_plain/oneshot.py gemini-4-carbon $p > runs/carbon_plain_$p.console.log 2>&1
