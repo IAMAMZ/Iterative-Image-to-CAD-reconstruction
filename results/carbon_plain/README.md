@@ -13,3 +13,16 @@
 - 00010397: a different program from last night's (bent plate, 2 legs) that scores the same 0.953.
 - Cost: 00017637 4.5k in / 17k out tokens, ~$0.37, 4.5 min; 00010397 42k in / 52k out, ~$1.21, 12.4 min.
 - 3D: `../carbon_oneshot/viewer_plain.html` (serve `results/` over http; three.js from a CDN).
+
+## 4 more parts (`launch4.sh`, 2026-12-05 21:35–22:50): photos only vs the first run's inputs (round 0 only)
+
+| part | Flash one-shot | Carbon, photos only | Carbon, first-run inputs |
+|---|---|---|---|
+| 00010361 | 0.442 | 0.750 (30k out) | **0.793** (6.6k out) |
+| 00052829 | 0.636 | **0.724** (42k out) | no answer: thought to the 64k cap (~$1.3) |
+| 00007186 | 0.740 | not run | not run |
+| 00016424 | 0.862 | not run | not run |
+
+- The run stopped on the 00052829 cut-off (stop rule); 00007186 and 00016424 were never started.
+- An earlier stop was a false alarm: the pattern `504` matched the token count "41504"; fixed, then resumed.
+- 00052829 photos-only again reported exactly 41,782 input tokens (as 00010397): cause unknown.

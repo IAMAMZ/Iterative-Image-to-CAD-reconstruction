@@ -1,0 +1,15 @@
+21:34:52 00010361 photos only
+21:34:52 00010361: asking gemini-4-carbon
+00010361: 574.9 s, in 4507, out 30403 tok, finish FinishReason.STOP
+00010361: aln 0.750
+21:45:57 00010361 first-run inputs
+  [geo] round 0: status=ok, accepted=True, w_iou=0.866, iou3d=0.064
+21:50:20 00052829 photos only
+  [vertex] 429: retry 2/3 in 12s
+00052829: 1411.5 s, in 41782, out 41504 tok, finish FinishReason.STOP
+00052829: aln 0.724
+STOPPED by the limit rule
+22:15:31 00052829 first-run inputs
+  [vertex] 429: retry 1/3 in 4s
+  [vertex] 429: retry 2/3 in 8s
+STOPPED by the limit rule
