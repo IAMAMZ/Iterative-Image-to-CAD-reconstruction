@@ -20,9 +20,23 @@
 |---|---|---|---|
 | 00010361 | 0.442 | 0.750 (30k out) | **0.793** (6.6k out) |
 | 00052829 | 0.636 | **0.724** (42k out) | no answer: thought to the 64k cap (~$1.3) |
-| 00007186 | 0.740 | not run | not run |
-| 00016424 | 0.862 | not run | not run |
+| 00007186 | 0.740 | 0.947 (30k out) | **0.967** (41k out) |
+| 00016424 | 0.862 | **0.912** (29k out) | 0.777 (31k out) |
 
-- The run stopped on the 00052829 cut-off (stop rule); 00007186 and 00016424 were never started.
+- The run stopped on the 00052829 cut-off (stop rule); 00007186 and 00016424 ran 2026-12-06 07:30–08:15 (`PARTS=... I0=5`).
 - An earlier stop was a false alarm: the pattern `504` matched the token count "41504"; fixed, then resumed.
 - 00052829 photos-only again reported exactly 41,782 input tokens (as 00010397): cause unknown.
+
+## All 6 parts
+
+| part | Flash one-shot | Carbon, photos only | Carbon, first-run inputs |
+|---|---|---|---|
+| 00017637 | 0.388 | 0.667 | **0.973** |
+| 00010397 | 0.458 | 0.953 | 0.953 |
+| 00010361 | 0.442 | 0.750 | **0.793** |
+| 00052829 | 0.636 | **0.724** | no answer (64k cap) |
+| 00007186 | 0.740 | 0.947 | **0.967** |
+| 00016424 | 0.862 | **0.912** | 0.777 |
+| mean, 5 parts with both | 0.578 | 0.846 | 0.893 |
+
+3D of every program (aligned to the GT): `../carbon_oneshot/viewer.html`.
