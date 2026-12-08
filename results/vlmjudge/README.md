@@ -30,11 +30,17 @@ On all 49 parts: 0.649 → 0.628 (−0.021 ± 0.032); 00011604 ended non-waterti
 Every edit the VLM judged, scored by three judges on the same (current program, edit) pair. Decisive = aln moves by
 more than 0.02 (111 of 234 edits).
 
-| judge | calls right | better edits kept | worse edits rejected | kept overall |
-|---|---|---|---|---|
-| VLM (made the decisions) | 61/111 (55%) | 23/45 | 38/66 | 110/234 |
-| outline + depth, estimated cameras (logged, not used) | 65/111 (59%) | 21/45 | 44/66 | 92/234 |
-| box + 2 × outline, replayed offline | **76/111 (68%)** | 28/45 | 48/66 | 94/234 |
+| judge | calls right | better edits kept | worse edits rejected | kept overall | loop final aln (45 parts) | Gemini price, 49 parts |
+|---|---|---|---|---|---|---|
+| one-shot = keep nothing | 66/111 (59%) | 0/45 | 66/66 | 0/234 | 0.676 | ≈ $4.70 (one-shot only, ≈ $0.10/part) |
+| VLM (made the decisions) | 61/111 (55%) | 23/45 | 38/66 | 110/234 | 0.668 | + $16.05 loop ($0.33/part) |
+| outline + depth, estimated cameras (logged, not used) | 65/111 (59%) | 21/45 | 44/66 | 92/234 | – (no loop on these starts) | $0 (local) |
+| box + 2 × outline, replayed offline | **76/111 (68%)** | 28/45 | 48/66 | 94/234 | 0.708 (its own loop) | + $18.11 loop ($0.37/part) |
+
+One-shot price: token counts of the kept one-shot of 42 parts × list price, $0.096/part (failed first tries not
+counted). Loop prices are on top of it. The box + outline judge itself costs nothing in tokens (about 30 s of CPU per
+program); the VLM judge's tokens cannot be split from the edit's in the logs. Both loops cost about $0.063 per round.
+The boxsil loop final is from its own run (its own edits); the replay row's calls are on the VLM run's edits.
 
 - The VLM is close to a coin flip (55%). It keeps 42% of worse edits (28/66), where boxsil keeps 27%.
 - By kind of edit, the VLM was right on 42/72 dimensional, 15/26 structural and 3/9 positional edits.
