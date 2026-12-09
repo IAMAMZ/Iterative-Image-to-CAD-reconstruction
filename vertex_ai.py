@@ -28,6 +28,13 @@ RETRY_STATUS = {429, 500, 502, 503, 504}
 NETWORK_ERRORS = ("Timeout", "Connect", "RemoteProtocol", "ReadError", "WriteError",
                   "NetworkError")
 EMPTY_RETRIES = 2    # re-ask when the reply has no text (e.g. a hallucinated function_call)
+# VERTEX_NO_RETRY=1: never re-send a billed call (no empty-reply re-asks, no retries after timeouts / dropped
+# connections / 5xx): expensive models, where a failed or cut-off call is billed and a re-send usually fails
+# the same way. 429s are still retried, up to VERTEX_429_RETRIES (default 3), since they are not billed
+
+
+def _no_retry() -> bool:
+    return os.environ.get("VERTEX_NO_RETRY", "").strip() not in ("", "0")
 EMPTY_PLACEHOLDER = "(empty reply)"
 
 
@@ -144,14 +151,18 @@ def _retryable(exc) -> bool:
 
 
 def _generate(client, model, contents, gen_cfg):
-    for attempt in range(RETRIES + 1):
+    no_retry = _no_retry()
+    # with VERTEX_NO_RETRY only a 429 is retried (rejected before the model runs, so not billed), at most
+    # VERTEX_429_RETRIES times (default 3); every other error ends the call
+    retries = int(os.environ.get("VERTEX_429_RETRIES") or 3) if no_retry else RETRIES
+    for attempt in range(retries + 1):
         try:
             return client.models.generate_content(model=model, contents=contents, config=gen_cfg)
         except Exception as e:  # noqa: BLE001 - SDK raises several error types
-            if not _retryable(e) or attempt == RETRIES:
+            if not _retryable(e) or attempt == retries or (no_retry and _status(e) != 429):
                 raise
             wait = min(60, 2 ** attempt * 5) * random.uniform(0.8, 1.2)  # jitter: parallel
-            print(f"  [vertex] {_status(e) or type(e).__name__}: retry {attempt + 1}/{RETRIES} "
+            print(f"  [vertex] {_status(e) or type(e).__name__}: retry {attempt + 1}/{retries} "
                   f"in {wait:.0f}s", flush=True)                       # runs don't sync up
             time.sleep(wait)
 
@@ -180,7 +191,12 @@ def chat(messages, model, think, temperature, num_ctx, max_tokens, deadline):
         tok["out"] += (getattr(usage, "candidates_token_count", None) or 0) + \
                       (getattr(usage, "thoughts_token_count", None) or 0)
         text = _text(resp)
-        if text.strip() or empty == EMPTY_RETRIES:
+        cands = getattr(resp, "candidates", None)
+        if not text.strip() and cands and "MAX_TOKENS" in str(getattr(cands[0], "finish_reason", "") or ""):
+            # thought up to the output cap without answering (billed in full); logged so a watcher can stop the run
+            print(f"  [vertex] cut off at the output cap ({cfg['max_output_tokens']} tokens) with no answer",
+                  flush=True)
+        if text.strip() or empty >= (0 if _no_retry() else EMPTY_RETRIES):
             break
         empty += 1
     finish = None

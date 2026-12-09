@@ -67,6 +67,7 @@ from geo_check import (DEPTH_GAIN_SCALE, SIGNALS, TRUSTED, edit_delta, geo_accep
                        weighted_means)
 import layout
 import compare as compare_mod
+import camfree
 import mask_fit
 import progress
 import report
@@ -76,6 +77,12 @@ from summarize_runs import normalize_program
 from view_weights import DEPTH_TOL, FIXED_V_OFFSET, V_OFFSET, measure_bbox, view_weights
 
 ROOT = Path(__file__).parent
+CAMFREE = False      # --camfree (set in main): per-view free poses for the evidence and the keep decision
+JUDGE = "sil"        # --judge (with --camfree): "sil" free-pose silhouettes, "depthbox" depth-box proportions,
+                     # "boxsil" box change + SIL_W x face-resting outline change
+SIL_W = 2.0          # --judge boxsil: raw-change weight of the outline (results/judge_bench/combo_variants.md: 73.6%
+                     # right real decisions held out vs 66% for the box alone)
+BOX_TIE = 0.01       # --judge depthbox: within this box-IoU change the relief score decides (results/judge_bench)
 RUNS = ROOT / "runs"          # default home of run folders (git-ignored)
 GRID_VIEWS = layout.grid_views()   # the 4 rig cameras, 2x2 grid order
 BUILD_TIMEOUT = 180  # seconds; model-written code can be pathological
@@ -233,10 +240,21 @@ def settings(backend: str) -> dict:
     return out
 
 
-def score(target_dir: Path, cand_dir: Path, weights=None, views=None, signal="both"):
+def score(target_dir: Path, cand_dir: Path, weights=None, views=None, signal="both", warm=None):
     """Render-compare a built candidate. The checker (geo score, w_iou, table) sees only
-    `views` (None = all) and `signal`; report["mean_iou"] stays the all-view mean."""
+    `views` (None = all) and `signal`; report["mean_iou"] stays the all-view mean.
+    --camfree: the candidate's views are first re-rendered at per-view free poses (camfree.repose,
+    warm-started from `warm` = the current program's poses), so everything below sees those."""
+    cf = camfree.repose(target_dir, cand_dir, warm, judge=JUDGE == "sil") if CAMFREE else None
+    if cf and JUDGE in ("depthbox", "boxsil"):
+        cf["box"] = camfree.depthbox_score(target_dir, cand_dir)
+    if cf and JUDGE == "boxsil":
+        cf["sil_face"] = camfree.sil_face_score(target_dir, cand_dir)
     rep = restrict(compare(target_dir, cand_dir, cand_dir / layout.DIFF), views)
+    # --judge boxsil without --camfree: the cameras are given (e.g. GT-fit), so the outline term is the plain
+    # all-view mean mask IoU at those cameras, no pose search
+    fixed = {"box": camfree.depthbox_score(target_dir, cand_dir), "sil_face": float(rep["mean_iou"])} \
+        if not CAMFREE and JUDGE == "boxsil" else None
     try:
         e3d = evaluate(target_dir, cand_dir)
     except Exception as e:  # never let offline scoring kill a run
@@ -246,7 +264,8 @@ def score(target_dir: Path, cand_dir: Path, weights=None, views=None, signal="bo
     w_iou, w_depth = weighted_means(rep, weights)
     return {"dir": cand_dir, "report": rep, "e3d": e3d, "size": size, "info": info,
             "geo_score": geo_score(rep, weights, signal=signal), "w_iou": w_iou, "w_depth": w_depth,
-            "src": (cand_dir / "program.py").read_text()}
+            "src": (cand_dir / "program.py").read_text(),
+            **({"free": cf["free"], "camfree": cf} if cf else {}), **({"fixed": fixed} if fixed else {})}
 
 
 def gsolver_table(target_dir: Path, cand_dir: Path) -> str:
@@ -384,7 +403,7 @@ def initial(agent, target_dir, out, lo, hi, center, target_img):
     meta = d / layout.INTERNAL / "init.json"
     if layout.info(d).exists() and meta.exists():
         return json.loads(meta.read_text())["ok"]
-    status, attempts, tr, _ = agent.write_program(vlm.initial_prompt(lo, hi, agent.view_desc, getattr(agent, "bbox_source", None)), [target_img], d,
+    status, attempts, tr, _ = agent.write_program(vlm.initial_prompt(lo, hi, agent.view_desc, getattr(agent, "bbox_source", None), getattr(agent, "sizes", None)), [target_img], d,
                                                   target_dir, center)
     meta.parent.mkdir(parents=True, exist_ok=True)
     meta.write_text(json.dumps({"ok": status == "ok", "attempts": attempts,
@@ -548,7 +567,7 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
                                              agent.sandboxed,
                                              # the hull box can be 30x too thick (plates seen
                                              # from above), and the agent may not keep to it
-                                             (0.02, 1.6) if opts.bbox_from == "masks"
+                                             (0.02, 1.6) if opts.bbox_from in ("masks", "depthview")
                                              else mask_fit.SCALE_BOUNDS,
                                              depth_gain_scale=opts.depth_gain_scale)
         if fitted is not None:
@@ -562,6 +581,10 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
          "mean_iou": cur["report"]["mean_iou"],
          "w_iou": cur["w_iou"], "depth_mae": cur["report"]["mean_depth_mae"],
          "geo_score": cur["geo_score"], **cur["e3d"],
+         **({"free": cur["free"], "free_views": cur["camfree"]["views"], "box": cur["camfree"].get("box"),
+             "sil_face": cur["camfree"].get("sil_face")}
+            if CAMFREE else {}),
+         **({"box": cur["fixed"]["box"], "sil_face": cur["fixed"]["sil_face"]} if "fixed" in cur else {}),
          **({"mask_fit": fit0} if fit0 else {})})
     best_geo, best_any = cur, cur          # GT-free and oracle choice of the best state
     br = Branch(opts.patience if gate else 0, cur)   # cur is always br.head
@@ -660,7 +683,8 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
             gsolver=gsolver_table(target_dir, cur["dir"]) if spec["gsolver"] else None,
             residual_images=kinds, views=views,
             detail_kind=DETAIL_LABEL[zoom] if detail else "residual", feedback=fb_text,
-            branch=branch, view_desc=agent.view_desc, bbox_source=bbox_source)
+            branch=branch, bbox_source=bbox_source,
+            view_desc=cur["camfree"]["view_desc"] if CAMFREE else agent.view_desc, camfree=CAMFREE)
         status, n_tries, tr, (tag, why) = agent.write_program(
             msg, images, rd, target_dir, center, allow_no_change=True, tried=tried)
         row.update(status=status, attempts=n_tries, repairs_used=n_tries - 1,
@@ -674,7 +698,8 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
             stop = "no_change"
             row.update(accepted=False, verdict=None, stop=stop)
         elif status == "ok":
-            new = score(target_dir, rd, w, views, gsig)
+            new = score(target_dir, rd, w, views, gsig,
+                        warm=cur["camfree"]["poses"] if CAMFREE else None)
             if opts.mask_fit:      # fit the candidate first: the check judges its shape
                 fitted, cand_center, fd = mask_fit_step(
                     target_dir, new, rd / "mask_fit", center, w, views, gsig,
@@ -689,6 +714,36 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
             base, base_round = br.anchor, br.anchor_round   # = cur unless on a branch
             geo_keep, geo_d = geo_accept(base["report"], new["report"], w, signal=gsig,
                                          depth_gain_scale=opts.depth_gain_scale)
+            gate_keep = geo_keep      # the silhouette + depth gate's own call, logged even when a judge overrides it
+            if CAMFREE:     # keep iff the mean silhouette IoU at per-view free poses rises (camfree.judge_score)
+                geo_keep = new["free"] > base["free"]
+                geo_d = {**geo_d, "gain": new["free"] - base["free"], "inconclusive": False,
+                         "reason": None if geo_keep else "free-pose silhouette score did not rise",
+                         "free_before": base["free"], "free_after": new["free"]}
+            if JUDGE == "boxsil":     # proportions from depth + the outline (resting on a face, or at given cameras)
+                kb, kn = (base["camfree"], new["camfree"]) if CAMFREE else (base["fixed"], new["fixed"])
+                bb, bn = kb["box"], kn["box"]
+                sb, sn = kb["sil_face"], kn["sil_face"]
+                gain = ((bn or 0) - (bb or 0)) + SIL_W * (sn - sb)
+                geo_keep = gain > 0
+                geo_d = {**geo_d, "box_before": bb, "box_after": bn, "sil_face_before": sb, "sil_face_after": sn,
+                         "decided_by": "boxsil", "gain": gain,
+                         "reason": None if geo_keep else "depth-box proportions + outline did not improve"}
+            if CAMFREE and JUDGE == "depthbox":   # proportions from depth; near-ties go to the relief score
+                bb, bn = base["camfree"]["box"], new["camfree"]["box"]
+                gd = {"box_before": bb, "box_after": bn}
+                if bb is not None and bn is not None and abs(bn - bb) > BOX_TIE:
+                    geo_keep, by = bn > bb, "box"
+                else:
+                    for st in (base, new):
+                        if "relief" not in st["camfree"]:
+                            st["camfree"]["relief"] = camfree.relief_score(target_dir, st["dir"])
+                    rb, rn = base["camfree"]["relief"], new["camfree"]["relief"]
+                    geo_keep, by = (rb is not None and rn is not None and rn > rb), "relief"
+                    gd.update(relief_before=rb, relief_after=rn)
+                geo_d = {**geo_d, **gd, "decided_by": by,
+                         "gain": (bn - bb) if by == "box" else (gd["relief_after"] or 0) - (gd["relief_before"] or 0),
+                         "reason": None if geo_keep else f"{'depth-box proportions' if by == 'box' else 'depth relief (box tie)'} did not improve"}
             a, b = base["e3d"].get("iou3d"), new["e3d"].get("iou3d")
             judge_d = None
             mode = spec["accept"]
@@ -751,6 +806,13 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
                        geo_inconclusive=geo_d["inconclusive"],
                        vlm_decision=None if judge_d is None else judge_d["keep"],
                        mean_iou=new["report"]["mean_iou"], w_iou=new["w_iou"],
+                       **({"free": new["free"], "free_views": new["camfree"]["views"], "box": new["camfree"].get("box"),
+                           "relief": new["camfree"].get("relief"), "sil_face": new["camfree"].get("sil_face"),
+                           "decided_by": geo_d.get("decided_by")}
+                          if CAMFREE else {}),
+                       **({"box": new["fixed"]["box"], "sil_face": new["fixed"]["sil_face"], "decided_by": "boxsil"}
+                          if "fixed" in new else {}),
+                       gate_keep=gate_keep,
                        depth_mae=new["report"]["mean_depth_mae"], geo_score=new["geo_score"],
                        kernel_warnings=len(new["info"].get("ops", {}).get("warnings", [])),
                        **new["e3d"], iou3d_before=a)
@@ -890,7 +952,9 @@ def start_bbox(target: Path, rig: dict, bbox_from: str, v_offset=V_OFFSET):
     depth: the back-projected target depth only, as before."""
     notes = []
     n_views = len(json.loads(layout.info(target).read_text())["views"])
-    for src in (("masks", "depth") if bbox_from == "masks" else ("depth",)):
+    # depthview: the placement box is the masks' (as "masks"); the round-0 prompt gets the camera-free
+    # depth sizes instead (data/depth_box.target_sizes; main sets agent.sizes)
+    for src in (("masks", "depth") if bbox_from in ("masks", "depthview") else ("depth",)):
         if src == "masks" and n_views < 2:        # one silhouette bounds nothing along its rays
             notes.append(f"masks: a visual hull needs 2+ views (this target has {n_views})")
             continue
@@ -995,7 +1059,7 @@ def main(argv=None):
                          "match the target's silhouettes (mask_fit.py) before the geometric "
                          "check judges it, so the check compares shapes, not sizes; the round-0 "
                          "fit also replaces the depth-measured size the agent is told")
-    ap.add_argument("--bbox-from", default="depth", choices=["depth", "masks"],
+    ap.add_argument("--bbox-from", default="depth", choices=["depth", "masks", "depthview"],
                     help="the starting size and centre: depth = back-projected target depth "
                          "(needs its absolute distance right); masks = the silhouettes' visual "
                          "hull (no depth; an outer bound, best with --mask-fit)")
@@ -1012,6 +1076,18 @@ def main(argv=None):
     ap.add_argument("--views", default="all", choices=["all", "worst"],
                     help="worst: use only the view where the round-0 program is most wrong, for "
                          "the agent's images and table and for the check (weights off)")
+    ap.add_argument("--camfree", action="store_true",
+                    help="geo arm, GT-free cameras: every view of the program is posed on its own to fit that "
+                         "photo's mask (camfree.py); the agent sees those renders and silhouette residuals, and an "
+                         "edit is kept iff the mean free-pose IoU rises. Implies --geo-signal mask, --feedback "
+                         "text (edit-effect images would compare two different poses); not with --mask-fit")
+    ap.add_argument("--judge", default="sil", choices=["sil", "depthbox", "boxsil"],
+                    help="with --camfree, the keep decision: sil = mean free-pose silhouette IoU rises; depthbox = "
+                         "the program's box proportions match the camera-free depth sizes better (data/depth_box.py), "
+                         "the depth relief deciding near-ties (results/judge_bench); boxsil = box change + 2 x the "
+                         "change of the outline at poses resting on a face (results/judge_bench/combo_variants.md)")
+    ap.add_argument("--box-tie", type=float, default=0.01,
+                    help="--judge depthbox: box-IoU changes within this go to the relief score")
     ap.add_argument("--feedback", default="image", choices=["none", "text", "image"],
                     help="edit feedback (docs/FEEDBACK_PLAN.md): text = attempt log of edits "
                          "not kept since the last kept one, round history and repeat guard; "
@@ -1046,6 +1122,20 @@ def main(argv=None):
     if args.residual_view == "signed" and args.geo_signal == "mask":
         ap.error("--residual-view signed shows the depth error; it needs --geo-signal both or "
                  "depth")
+    if args.camfree:
+        if args.arm not in ("geo",) or args.mask_fit or args.patience:
+            ap.error("--camfree is for --arm geo, without --mask-fit and --patience")
+        args.geo_signal, args.gate_signal, args.residual_view, args.depth_align = "mask", "same", "split", "none"
+        if args.feedback == "image":
+            args.feedback = "text"
+        global CAMFREE, JUDGE, BOX_TIE
+        CAMFREE, JUDGE, BOX_TIE = True, args.judge, args.box_tie
+    elif args.judge == "boxsil":          # given cameras: box + 2 x mask IoU at those cameras
+        if args.arm != "geo":
+            ap.error("--judge boxsil is for --arm geo")
+        JUDGE = "boxsil"
+    elif args.judge != "sil":
+        ap.error("--judge depthbox needs --camfree")
     if args.mask_fit and args.patience:
         ap.error("--mask-fit needs --patience 0 (a fitted edit moves the build centre)")
     if args.depth_align != "none" and args.geo_signal == "mask":
@@ -1107,6 +1197,16 @@ def main(argv=None):
                 agent = Agent(args.model, args.think, args.repairs, args.backend, args.sandbox,
                               json.loads(layout.info(target).read_text()).get("view_desc"))
                 agent.bbox_source = "hull" if bbox_src == "hull" else None
+                if args.bbox_from == "depthview":     # camera-free depth sizes for the round-0 prompt
+                    sys.path.insert(0, str(ROOT / "data"))
+                    import depth_box
+                    pr, nv = depth_box.target_sizes(target)
+                    if pr is not None:
+                        agent.bbox_source = "depthview"
+                        agent.sizes = (pr * float((hi - lo).max())).tolist()   # scale: the box's longest side
+                    (part_out / layout.INTERNAL / "depth_sizes.json").write_text(json.dumps(
+                        {"proportions": None if pr is None else pr.tolist(), "views": nv,
+                         "sizes": getattr(agent, "sizes", None)}, indent=2))
                 units = json.loads(layout.info(target).read_text()).get("units", "")
                 if "longest side 200" not in units:   # e.g. RealCAD: don't claim 200 units
                     agent.longest = float((hi - lo).max())

@@ -1,0 +1,6 @@
+waiting until Sat Dec  5 00:30:00 EST 2026
+00:30:01 start 00017637
+01:19:31 end 00017637: [geo] round 5: status=ok, accepted=False, verdict=harmful, w_iou=0.974, iou3d=0.231
+01:19:31 start 00010397
+01:52:31 end 00010397: [geo] round 0: status=ok, accepted=True, w_iou=0.947, iou3d=0.000
+all done
