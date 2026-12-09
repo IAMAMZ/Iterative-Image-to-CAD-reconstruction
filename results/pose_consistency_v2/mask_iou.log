@@ -1,0 +1,69 @@
+00011412: gt 0.915  vggt 0.485 (aliased)  picked 0.779 (aliased)
+00010397: gt 0.945  vggt 0.894 (good)  picked 0.920 (good)
+00015400: gt 0.962  vggt 0.379 (wrong)  picked 0.741 (wrong)
+00011553: gt 0.890  vggt 0.243 (aliased)  picked 0.879 (aliased)
+00007186: gt 0.952  vggt 0.943 (good)  picked 0.947 (good)
+00000797: gt 0.958  vggt 0.463 (wrong)  picked 0.834 (wrong)
+00014960: gt 0.970  vggt 0.645 (wrong)  picked 0.617 (wrong)
+00011604: gt 0.915  vggt 0.522 (wrong)  picked 0.753 (wrong)
+00011050: gt 0.963  vggt 0.699 (good)  picked 0.946 (aliased)
+00010361: gt 0.960  vggt 0.649 (good)  picked 0.890 (good)
+00015588: gt 0.934  vggt 0.348 (wrong)  picked 0.833 (aliased)
+00015793: gt 0.960  vggt 0.880 (aliased)  picked 0.943 (aliased)
+00015690: gt 0.948  vggt 0.733 (good)  picked 0.882 (good)
+00017140: gt 0.916  vggt 0.917 (good)  picked 0.913 (good)
+00015961: gt 0.963  vggt 0.673 (aliased)  picked 0.936 (aliased)
+00015962: gt 0.965  vggt 0.430 (wrong)  picked 0.902 (good)
+00016271: gt 0.924  vggt 0.507 (wrong)  picked 0.753 (wrong)
+00017091: gt 0.950  vggt 0.700 (good)  picked 0.776 (wrong)
+00016424: gt 0.969  vggt 0.965 (good)  picked 0.966 (good)
+00016307: gt 0.970  vggt 0.866 (aliased)  picked 0.950 (aliased)
+00017284: gt 0.970  vggt 0.959 (good)  picked 0.954 (good)
+00017160: gt 0.962  vggt 0.860 (good)  picked 0.935 (aliased)
+00017308: gt 0.966  vggt 0.804 (aliased)  picked 0.820 (aliased)
+00017637: gt 0.958  vggt 0.953 (good)  picked 0.959 (good)
+00017462: gt 0.951  vggt 0.938 (good)  picked 0.945 (good)
+00017363: gt 0.962  vggt 0.961 (good)  picked 0.963 (good)
+00037960: gt 0.977  vggt 0.863 (aliased)  picked 0.908 (aliased)
+00017454: gt 0.967  vggt 0.915 (aliased)  picked 0.805 (aliased)
+00020942: gt 0.953  vggt 0.402 (wrong)  picked 0.692 (wrong)
+00026341: gt 0.918  vggt 0.714 (wrong)  picked 0.941 (wrong)
+00047996: gt 0.954  vggt 0.881 (good)  picked 0.847 (good)
+00050635: gt 0.969  vggt 0.382 (wrong)  picked 0.737 (wrong)
+00045236: gt 0.932  vggt 0.264 (wrong)  picked 0.708 (wrong)
+00068811: gt 0.951  vggt 0.700 (aliased)  picked 0.939 (aliased)
+00052829: gt 0.930  vggt 0.672 (wrong)  picked 0.866 (wrong)
+00082178: gt 0.924  vggt 0.536 (wrong)  picked 0.785 (wrong)
+00051954: gt 0.981  vggt 0.711 (aliased)  picked 0.946 (aliased)
+00081261: gt 0.976  vggt 0.413 (wrong)  picked 0.860 (wrong)
+00084665: gt 0.948  vggt 0.897 (aliased)  picked 0.927 (aliased)
+00078629: gt 0.970  vggt 0.774 (aliased)  picked 0.836 (aliased)
+00088279: gt 0.897  vggt 0.386 (wrong)  picked 0.906 (wrong)
+00091649: gt 0.954  vggt 0.521 (aliased)  picked 0.895 (aliased)
+00094071: gt 0.972  vggt 0.790 (aliased)  picked 0.916 (aliased)
+00101787: gt 0.984  vggt 0.856 (good)  picked 0.960 (aliased)
+00092611: gt 0.971  vggt 0.481 (aliased)  picked 0.927 (aliased)
+00106978: gt 0.843  vggt 0.614 (wrong)  picked 0.878 (wrong)
+00103629: gt 0.961  vggt 0.644 (wrong)  picked 0.947 (wrong)
+00092773: gt 0.973  vggt 0.883 (aliased)  picked 0.947 (aliased)
+00113091: gt 0.926  vggt 0.408 (wrong)  picked 0.744 (wrong)
+00115555: gt 0.928  vggt 0.401 (wrong)  picked 0.733 (wrong)
+# Mask IoU of the GT mesh placed under each camera set (SAM masks; GT mesh used, analysis only)
+
+50 parts; mean over views per part, then over parts.
+
+| cameras | mean IoU | median | parts >= 0.9 | parts < 0.7 |
+|---|---|---|---|---|
+| GT-fit | 0.949 | 0.958 | 47 | 0 |
+| VGGT as is | 0.671 | 0.699 | 8 | 26 |
+| VGGT refined (no flips) | 0.790 | 0.880 | 20 | 14 |
+| GT-free pick (flips + refined) | 0.868 | 0.899 | 25 | 2 |
+
+By VGGT / pick class:
+
+| class | VGGT parts | VGGT IoU | picked parts | picked IoU |
+|---|---|---|---|---|
+| good | 15 | 0.861 | 12 | 0.924 |
+| aliased | 16 | 0.718 | 20 | 0.901 |
+| wrong | 19 | 0.481 | 18 | 0.793 |
+

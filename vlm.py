@@ -10,6 +10,7 @@ Every backend returns (reply text, stats) with token counts, so runs can be cost
 import base64
 import hashlib
 import json
+import os
 import random
 import re
 import time
@@ -104,11 +105,13 @@ def default_model(backend: str) -> str:
 
 
 def chat(messages, model=None, think=False, temperature=1.0, num_ctx=16384,
-         max_tokens=2500, deadline=480, backend=DEFAULT_BACKEND):
+         max_tokens=2500, deadline=900, backend=DEFAULT_BACKEND):
     """messages: [{"role", "content", "images": [png bytes, ...]}] -> (reply text, stats)."""
     if backend not in BACKENDS:
         raise ValueError(f"unknown backend {backend!r}; choose from {sorted(BACKENDS)}")
     model = model or default_model(backend)
+    # VLM_DEADLINE_S overrides the per-call limit (slow models such as Carbon with a large output cap)
+    deadline = float(os.environ.get("VLM_DEADLINE_S") or deadline)
     return BACKENDS[backend](messages, model, think, temperature, num_ctx, max_tokens, deadline)
 
 
@@ -248,8 +251,17 @@ def views_text(views=None, desc=None):
 VIEWS_TEXT = views_text()
 
 
-def bbox_text(lo, hi, one_view=False, source=None):
+def bbox_text(lo, hi, one_view=False, source=None, sizes=None):
     size = [h - l for l, h in zip(lo, hi)]
+    if source == "depthview" and sizes is not None:   # refine.py --bbox-from depthview (round 0)
+        a, b, c = sizes
+        return (f"Measured from the depth maps (each photo on its own), the part's three overall sizes are "
+                f"about {a:.1f}, {b:.1f} and {c:.1f} units: longest, middle and shortest, i.e. proportions "
+                f"1 : {b / a:.2f} : {c / a:.2f}. These are measurements, not bounds (the shortest tends to read "
+                "slightly small). Which of your program's X, Y, Z axes each size runs along, judge from the photos. "
+                "Its exact position and overall scale do not matter; only shape and proportions are compared.")
+    if source == "depthview":                          # later rounds: the hull box, as before
+        source = "hull"
     if source == "hull":       # refine.py --bbox-from masks: no depth involved
         return (f"From the photo silhouettes (the space that projects inside every camera's "
                 f"outline), the part fits inside a box of about {size[0]:.1f} x {size[1]:.1f} x "
@@ -272,8 +284,9 @@ def bbox_text(lo, hi, one_view=False, source=None):
             f"Its exact position does not matter; only shape and size are compared.")
 
 
-def initial_prompt(lo, hi, view_desc=None, bbox_source=None):
-    return (f"Here is the target part.\n{views_text(desc=view_desc)}\n\n{bbox_text(lo, hi, source=bbox_source)}\n\n"
+def initial_prompt(lo, hi, view_desc=None, bbox_source=None, sizes=None):
+    return (f"Here is the target part.\n{views_text(desc=view_desc)}\n\n"
+            f"{bbox_text(lo, hi, source=bbox_source, sizes=sizes)}\n\n"
             "Look at the main body first (plate, block, L-shape, cylinder, steps), then "
             "holes, slots, cut-outs and fillets. Write a CadQuery program that rebuilds it. "
             "Start your reply with `CHANGE: structural - first version`.")
@@ -335,7 +348,7 @@ RESIDUAL_TEXT["signed_scale_shift"] = RESIDUAL_TEXT["signed"] + (
 def refine_prompt(program, lo, hi, cand_size=None, *, n_images=2, residual_table=None,
                   detail=False, kernel=None, qa_feedback=None, gsolver=None, bbox_source=None,
                   residual_images=("overlay", "depth"), views=None, detail_kind="residual",
-                  feedback=None, branch=None, view_desc=None):
+                  feedback=None, branch=None, view_desc=None, camfree=False):
     """The edit request. Which evidence goes in is decided by the arm (see refine.ARMS) and
     the ablation flags: `residual_images` lists the residual grids sent (images 3, 4, ...),
     `views` the cameras shown (None = all 4). view_desc: the target's own camera
@@ -343,7 +356,16 @@ def refine_prompt(program, lo, hi, cand_size=None, *, n_images=2, residual_table
     nv = len(view_desc or VIEW_DESC) if views is None else len(views)
     cams = "camera" if nv == 1 else f"{nv} cameras"
     lines = []
-    if n_images:
+    if n_images and camfree:     # refine.py --camfree: each view posed on its own (camfree.py)
+        lines += ["Image 1 is the TARGET part. Image 2 is our CURRENT reconstruction. The photo cameras "
+                  "are not known well enough to trust, so in EACH view our reconstruction is turned, moved "
+                  "and zoomed on its own to best match that photo's outline. Compare SHAPES (proportions, "
+                  "features, holes, steps), not where the part sits or how big it looks. In our program's "
+                  "axes, each view of image 2 sees our reconstruction from:",
+                  *[f'- {p} "{v}": {view_desc[v]}' for p, v in zip(GRID_POS, views or list(view_desc))],
+                  "The photos in image 1 show the same sides of the real part (the fit chose the pose; "
+                  "a symmetric part may be matched on a look-alike side)."]
+    elif n_images:
         lines += ["Image 1 is the TARGET part. Image 2 is our CURRENT reconstruction, rendered "
                   f"by the same {cams}.", views_text(views, view_desc)]
     lines += ["", bbox_text(lo, hi, one_view=views is not None and len(views) == 1,
@@ -363,8 +385,8 @@ def refine_prompt(program, lo, hi, cand_size=None, *, n_images=2, residual_table
             lines.append(f"Image {k} zooms into the largest residual: target | current | "
                          f"{detail_kind}.")
         what = "IoU 1.0 = perfect outline; " if "IoU" in residual_table.splitlines()[0] else ""
-        trust = "" if nv == 1 else ("weight = how much that camera is trusted, views that "
-                                    "disagree with the others count less")
+        trust = "" if nv == 1 or camfree else ("weight = how much that camera is trusted, views that "
+                                               "disagree with the others count less")
         note = f" ({what}{trust})".replace("; )", ")") if what or trust else ""
         lines += [f"Per-view numbers from {'the camera' if nv == 1 else f'all {nv} cameras'}"
                   f"{note}:", residual_table]

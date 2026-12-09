@@ -96,6 +96,25 @@ cameras must be trusted; compare against the same 32 ids of `test50`.
 Earlier fit runs (`../out/pose_fit`, `pose_fit_refit`, `pose_fit_holes`, `pose_fit_v2`: against the first hole-filled
 SAM masks, without the prior, or with one fixed camera) are kept for reference only.
 
+### RealCAD GT poses with predicted depth (no GT depth)
+
+The GT-fit cameras and SAM masks of `test50_gt`, with the GT depth replaced by a model's. Results and the exact
+commands: `results/realcad_gtposes/README.md`.
+
+| split | parts | depth (median ratio to the GT depth per view, range) |
+|---|---|---|
+| `realcad/test50_gt_mapanything_masked` | 50 | MapAnything given the cameras (`mapanything_bundle.py` -> `mapanything_kaggle.ipynb` on a GPU -> `mapanything_import.py --variant masked`), raw: 3.4x (0.98-70x) |
+| `realcad/test50_gt_mapanything_hullscaled` | 50 | the same x one factor per part from the masks' visual hull under the cameras (`hull_scale_depth.py`; factors in `hull_scale.json`): 1.01x (0.73-1.19x) |
+| `realcad/test50_gt_vggtdepth` | 50 | VGGT's own depth from `test50`, raw (`vggt_depth_split.py`): 0.99x (0.25-1.57x) |
+| `realcad/test50_gt95_*` | 32 | the same three, for the `test50_gt95` parts (the paired runs in `results/realcad_gtposes` used these) |
+
+MapAnything ran in two batches: the 32 `test50_gt95` parts on 2026-11-27, the other 18 on 2026-11-30
+(`mapanything_input_rest18.zip`); same notebook and variant.
+Use the hull-scaled MapAnything split, not the raw one: `refine.py --depth-align scale_shift` only accepts a per-view
+gain in [0.25, 4] and otherwise falls back to the shift alone, which happens on 87 of the raw split's 195 views.
+A photo with no predicted depth is left out of the target (`realcad_targets.py` keeps only views with depth): VGGT
+has depth for 1 of 4 photos of 00103629, so its VGGT target has one view.
+
 RealCAD GT check (`realcad/gt_check.json`, sheets from `realcad_gt_sheets.py`): 384 of 389 GT meshes match their prints.
 `dev/00147363` has an extra thin rod (in the source cad_json) that the print lacks, so its scores are unreliable;
 `test/00115681` is uncertain; `test/00147229` and `test/00446108` are not watertight (volume / IoU unreliable).

@@ -1,0 +1,6 @@
+20:24:54 00017637: asking gemini-4-carbon
+00017637: 272.8 s, in 4507, out 17363 tok, finish FinishReason.STOP
+00017637: aln 0.667
+20:30:00 00010397: asking gemini-4-carbon
+00010397: 746.3 s, in 41782, out 52316 tok, finish FinishReason.STOP
+00010397: aln 0.953

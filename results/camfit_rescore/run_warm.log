@@ -1,0 +1,17 @@
+207 candidates in 16 part-runs (warm)
+ree_pc_part1 00015400: 14 cands, 121s
+ree_pc_part1 00016307: 14 cands, 1018s
+ree_pc_part2 00017284: 14 cands, 29s
+ree_pc_part2 00020942: 14 cands, 1433s
+ree_pc_part3 00050635: 14 cands, 20s
+ree_pc_part3 00051954: 10 cands, 861s
+ree_pc_part4 00094071: 13 cands, 700s
+ree_pc_part4 00103629: 14 cands, 1130s
+e_vggt_part1 00015400: 14 cands, 102s
+e_vggt_part1 00016307: 8 cands, 594s
+e_vggt_part2 00017284: 13 cands, 22s
+e_vggt_part2 00020942: 12 cands, 1472s
+e_vggt_part3 00050635: 14 cands, 231s
+e_vggt_part3 00051954: 14 cands, 1279s
+e_vggt_part4 00094071: 12 cands, 851s
+e_vggt_part4 00103629: 13 cands, 1097s
