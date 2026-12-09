@@ -35,3 +35,11 @@ logs/
 # working notes and internal docs
 docs/
 .DS_Store
+
+# teammate runs downloaded from Hugging Face (CSC2529/iterative-image-to-cad-runs)
+data/hf_runs/
+# old-mask GT-camera targets, superseded by test50_gt_vggtdepth_v2_hullscaled
+data/realcad/test50_gt_vggtdepth_hullscaled/
+# score cache of results/synth_judge/replay.py
+results/synth_judge/scores.pkl
+results/gtpose/nonzero.py
