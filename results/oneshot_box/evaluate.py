@@ -20,7 +20,7 @@ def aln(a):
     import camfit_rescore as cr
     path, part = a
     try:
-        return cr.true_aln(trimesh.load(path, force="mesh"), part)
+        return cr.true_aln(trimesh.load(path, force="mesh"), part, Path(path).with_name("solid.step"))
     except Exception:  # noqa: BLE001
         return None
 

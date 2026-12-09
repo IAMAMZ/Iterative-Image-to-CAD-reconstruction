@@ -61,7 +61,7 @@ def main():
             continue
         import trimesh
         import camfit_rescore as cr
-        a = cr.true_aln(trimesh.load(d / "solid.stl", force="mesh"), pid)
+        a = cr.true_aln(trimesh.load(d / "solid.stl", force="mesh"), pid, d / "solid.step")
         (d / "score.json").write_text(json.dumps({"aln": a}))
         print(f"{pid}: aln {a:.3f}", flush=True)
 

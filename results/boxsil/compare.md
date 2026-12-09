@@ -1,5 +1,7 @@
 # boxsil vs the depth-box loop, same starting programs
 
+> Rescored 2026-12-09: these aln numbers use mesh booleans, which gave 0 to valid solids with non-watertight meshes. `results/cad_iou/README.md` has the same tables with those programs scored on their CAD solids (all 49 parts).
+
 boxsil (box + 2 x outline change) vs the depth-box loop (dbjudge2 on the 7 first parts + dbjudge42 on the rest), same starting programs, per part. Reads the per-part tables of results/dbjudge/README_{boxsil,dbjudge2,dbjudge42}.md. Parts with aln = 0 (not watertight) in any of the three are left out. 
 
 45 parts (left out, aln = 0 somewhere: 00011604, 00014960, 00016271, 00081261).
