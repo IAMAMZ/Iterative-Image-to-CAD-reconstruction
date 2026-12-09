@@ -1,0 +1,51 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Carbon runs 3D</title>
+<style>
+body{margin:0;font:14px system-ui,sans-serif;background:#f4f4f2;color:#222}
+h2{margin:18px 16px 6px;font-size:16px}
+p.note{margin:4px 16px 10px;color:#555}
+.row{display:flex;flex-wrap:wrap;gap:10px;padding:0 16px}
+.tile{background:#fff;border:1px solid #ddd;border-radius:6px;width:300px}
+.tile div{padding:6px 8px;font-size:13px}
+canvas{display:block;width:300px;height:260px}
+</style></head><body>
+<p class="note">Drag to rotate, scroll to zoom (all tiles of a part move together). Orange = the program, aligned to the GT;
+grey ghost = the GT. Green tile = the GT alone.</p>
+<div id="root"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/STLLoader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+const DATA = __DATA__;
+const loader = new THREE.STLLoader();
+function geom(b64){const s=atob(b64),u=new Uint8Array(s.length);for(let i=0;i<s.length;i++)u[i]=s.charCodeAt(i);
+  const g=loader.parse(u.buffer);g.computeVertexNormals();return g;}
+for(const p of DATA){
+  const h=document.createElement('h2');h.textContent='Part '+p.part;root.appendChild(h);
+  const row=document.createElement('div');row.className='row';root.appendChild(row);
+  const gt=geom(p.gt);gt.computeBoundingBox();const c=new THREE.Vector3();gt.boundingBox.getCenter(c);
+  const r=gt.boundingBox.getSize(new THREE.Vector3()).length();
+  const views=[];
+  const tiles=[{label:'GT',gtOnly:true},...p.tiles];
+  for(const t of tiles){
+    const el=document.createElement('div');el.className='tile';const cv=document.createElement('canvas');
+    const lab=document.createElement('div');lab.textContent=t.label;el.appendChild(cv);el.appendChild(lab);row.appendChild(el);
+    const ren=new THREE.WebGLRenderer({canvas:cv,antialias:true});ren.setPixelRatio(devicePixelRatio);ren.setSize(300,260,false);
+    ren.setClearColor(0xffffff);
+    const sc=new THREE.Scene();sc.add(new THREE.HemisphereLight(0xffffff,0x666666,0.9));
+    const dl=new THREE.DirectionalLight(0xffffff,0.6);dl.position.set(1,-2,3);sc.add(dl);
+    const cam=new THREE.PerspectiveCamera(35,300/260,r/100,r*20);cam.up.set(0,0,1);
+    cam.position.set(c.x+r*1.1,c.y-r*1.3,c.z+r*0.9);
+    if(t.gtOnly){sc.add(new THREE.Mesh(gt,new THREE.MeshStandardMaterial({color:0x4caf50,roughness:.7})));}
+    else{sc.add(new THREE.Mesh(geom(t.stl),new THREE.MeshStandardMaterial({color:0xe8833a,roughness:.7})));
+      sc.add(new THREE.Mesh(gt,new THREE.MeshBasicMaterial({color:0x888888,wireframe:true,transparent:true,opacity:.35})));}
+    const ctl=new THREE.OrbitControls(cam,cv);ctl.target.copy(c);ctl.update();
+    views.push({ren,sc,cam,ctl});
+  }
+  let syncing=false;
+  for(const v of views)v.ctl.addEventListener('change',()=>{if(syncing)return;syncing=true;
+    for(const o of views){if(o!==v){o.cam.position.copy(v.cam.position);o.cam.quaternion.copy(v.cam.quaternion);o.ctl.target.copy(v.ctl.target);o.ctl.update();}}
+    syncing=false;draw();});
+  function draw(){for(const v of views)v.ren.render(v.sc,v.cam);}
+  draw();
+}
+</script></body></html>
