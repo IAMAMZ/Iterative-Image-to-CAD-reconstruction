@@ -15,7 +15,7 @@ import trimesh  # noqa: E402
 
 import camfit_rescore as cr  # noqa: E402
 
-HERE = Path(__file__).parent
+HERE = Path(os.environ.get("EVAL_OUT", Path(__file__).parent))
 TIE = 0.02
 NAME = sys.argv[1] if len(sys.argv) > 1 else "dbjudge"   # run name: runs/*_<NAME>_part*
 SUF = "" if NAME == "dbjudge" else "_" + NAME
@@ -47,7 +47,7 @@ def main():
         for d in r["geo"].glob("round_*"):
             if (d / "solid.stl").exists():
                 paths[(str(d / "solid.stl"), r["part"])] = None
-    with ProcessPoolExecutor(10) as ex:
+    with ProcessPoolExecutor(int(os.environ.get("EVAL_WORKERS", 10))) as ex:
         for k, v in zip(paths, ex.map(aln, paths)):
             paths[k] = v
     L = [f"# --camfree loop with the depth-box judge, 8 parts ({NAME})", "",
