@@ -251,6 +251,10 @@ def score(target_dir: Path, cand_dir: Path, weights=None, views=None, signal="bo
     if cf and JUDGE == "boxsil":
         cf["sil_face"] = camfree.sil_face_score(target_dir, cand_dir)
     rep = restrict(compare(target_dir, cand_dir, cand_dir / layout.DIFF), views)
+    # --judge boxsil without --camfree: the cameras are given (e.g. GT-fit), so the outline term is the plain
+    # all-view mean mask IoU at those cameras, no pose search
+    fixed = {"box": camfree.depthbox_score(target_dir, cand_dir), "sil_face": float(rep["mean_iou"])} \
+        if not CAMFREE and JUDGE == "boxsil" else None
     try:
         e3d = evaluate(target_dir, cand_dir)
     except Exception as e:  # never let offline scoring kill a run
@@ -261,7 +265,7 @@ def score(target_dir: Path, cand_dir: Path, weights=None, views=None, signal="bo
     return {"dir": cand_dir, "report": rep, "e3d": e3d, "size": size, "info": info,
             "geo_score": geo_score(rep, weights, signal=signal), "w_iou": w_iou, "w_depth": w_depth,
             "src": (cand_dir / "program.py").read_text(),
-            **({"free": cf["free"], "camfree": cf} if cf else {})}
+            **({"free": cf["free"], "camfree": cf} if cf else {}), **({"fixed": fixed} if fixed else {})}
 
 
 def gsolver_table(target_dir: Path, cand_dir: Path) -> str:
@@ -580,6 +584,7 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
          **({"free": cur["free"], "free_views": cur["camfree"]["views"], "box": cur["camfree"].get("box"),
              "sil_face": cur["camfree"].get("sil_face")}
             if CAMFREE else {}),
+         **({"box": cur["fixed"]["box"], "sil_face": cur["fixed"]["sil_face"]} if "fixed" in cur else {}),
          **({"mask_fit": fit0} if fit0 else {})})
     best_geo, best_any = cur, cur          # GT-free and oracle choice of the best state
     br = Branch(opts.patience if gate else 0, cur)   # cur is always br.head
@@ -709,14 +714,16 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
             base, base_round = br.anchor, br.anchor_round   # = cur unless on a branch
             geo_keep, geo_d = geo_accept(base["report"], new["report"], w, signal=gsig,
                                          depth_gain_scale=opts.depth_gain_scale)
+            gate_keep = geo_keep      # the silhouette + depth gate's own call, logged even when a judge overrides it
             if CAMFREE:     # keep iff the mean silhouette IoU at per-view free poses rises (camfree.judge_score)
                 geo_keep = new["free"] > base["free"]
                 geo_d = {**geo_d, "gain": new["free"] - base["free"], "inconclusive": False,
                          "reason": None if geo_keep else "free-pose silhouette score did not rise",
                          "free_before": base["free"], "free_after": new["free"]}
-            if CAMFREE and JUDGE == "boxsil":     # proportions from depth + the outline resting on a face
-                bb, bn = base["camfree"]["box"], new["camfree"]["box"]
-                sb, sn = base["camfree"]["sil_face"], new["camfree"]["sil_face"]
+            if JUDGE == "boxsil":     # proportions from depth + the outline (resting on a face, or at given cameras)
+                kb, kn = (base["camfree"], new["camfree"]) if CAMFREE else (base["fixed"], new["fixed"])
+                bb, bn = kb["box"], kn["box"]
+                sb, sn = kb["sil_face"], kn["sil_face"]
                 gain = ((bn or 0) - (bb or 0)) + SIL_W * (sn - sb)
                 geo_keep = gain > 0
                 geo_d = {**geo_d, "box_before": bb, "box_after": bn, "sil_face_before": sb, "sil_face_after": sn,
@@ -803,6 +810,9 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
                            "relief": new["camfree"].get("relief"), "sil_face": new["camfree"].get("sil_face"),
                            "decided_by": geo_d.get("decided_by")}
                           if CAMFREE else {}),
+                       **({"box": new["fixed"]["box"], "sil_face": new["fixed"]["sil_face"], "decided_by": "boxsil"}
+                          if "fixed" in new else {}),
+                       gate_keep=gate_keep,
                        depth_mae=new["report"]["mean_depth_mae"], geo_score=new["geo_score"],
                        kernel_warnings=len(new["info"].get("ops", {}).get("warnings", [])),
                        **new["e3d"], iou3d_before=a)
@@ -1120,6 +1130,10 @@ def main(argv=None):
             args.feedback = "text"
         global CAMFREE, JUDGE, BOX_TIE
         CAMFREE, JUDGE, BOX_TIE = True, args.judge, args.box_tie
+    elif args.judge == "boxsil":          # given cameras: box + 2 x mask IoU at those cameras
+        if args.arm != "geo":
+            ap.error("--judge boxsil is for --arm geo")
+        JUDGE = "boxsil"
     elif args.judge != "sil":
         ap.error("--judge depthbox needs --camfree")
     if args.mask_fit and args.patience:
