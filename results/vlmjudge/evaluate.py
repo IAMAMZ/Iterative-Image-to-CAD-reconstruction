@@ -35,7 +35,7 @@ def work(args):
     stl, part = args
     import camfree
     try:
-        a = cr.true_aln(trimesh.load(stl, force="mesh"), part)
+        a = cr.true_aln(trimesh.load(stl, force="mesh"), part, Path(stl).with_name("solid.step"))
     except Exception:
         a = 0.0
     d = Path(stl).parent

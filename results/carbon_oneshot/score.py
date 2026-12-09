@@ -12,7 +12,7 @@ for run in sorted(ROOT.glob("runs/*_carbon_oneshot_part*")):
     for part in sorted((run / "parts").iterdir()):
         for stl in [part / "init" / "solid.stl"] + sorted((part / "geo").glob("round_*/solid.stl")):
             try:
-                v = cr.true_aln(trimesh.load(stl, force="mesh"), part.name)
+                v = cr.true_aln(trimesh.load(stl, force="mesh"), part.name, Path(stl).with_name("solid.step"))
             except Exception as e:  # noqa: BLE001
                 v = f"err {type(e).__name__}"
             print(part.name, stl.parent.name, v if isinstance(v, str) else f"{v:.3f}", flush=True)

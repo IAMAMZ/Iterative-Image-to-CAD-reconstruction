@@ -1,5 +1,7 @@
 # VLM judge (--arm premise), Gemini 3.8 Flash, 49 test parts
 
+> Rescored 2026-12-09: these aln numbers use mesh booleans, which gave 0 to valid solids with non-watertight meshes. `results/cad_iou/README.md` has the same tables with those programs scored on their CAD solids (all 49 parts).
+
 Same starting programs as boxsil and the depth-box loop (`results/boxsil/init49`: Flash one-shots). Gemini
 edits from the renders, then Gemini itself compares the photo grid with the old and new renders (side randomised)
 and picks one. 6 rounds, `--bbox-from masks --no-weights` (`launch.sh`). Renders use the estimated

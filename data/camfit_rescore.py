@@ -186,10 +186,18 @@ def _logR(R):
     return ax * ang
 
 
-def true_aln(mesh, part):
+def true_aln(mesh, part, step=None):
+    """3D IoU after a similarity alignment to the GT CAD. Mesh booleans when both meshes are watertight; otherwise
+    the IoU of the CAD solids (data/cad_iou.py) if `step`, the program's solid.step, is given: an exported mesh
+    with a few open seam edges no longer scores 0 when its solid is valid. 0 without `step`, or if the solid is
+    not valid. Pass `step` only for an unmodified program mesh (the solid must be in the mesh's frame)."""
     g = rce.gt_cad(part, rce.RC / "test50")
     if not (mesh.is_watertight and g.is_watertight):
-        return 0.0
+        if step is None or not Path(step).exists():
+            return 0.0
+        import cad_iou
+        r = cad_iou.aln_cad_mesh(mesh, step, part)["aln_cad"]
+        return 0.0 if r is None else float(r)
     M, _ = rce.align(mesh, g)
     p = mesh.copy()
     p.apply_transform(M)
@@ -229,7 +237,7 @@ def work(c):
     try:
         mesh = trimesh.load(c["path"], force="mesh")
         T = Target(Path(c["target"]))
-        return {**c, **{k: round(v, 4) for k, v in scores(T, mesh).items()}, "aln": round(true_aln(mesh, c["part"]), 4)}
+        return {**c, **{k: round(v, 4) for k, v in scores(T, mesh).items()}, "aln": round(true_aln(mesh, c["part"], Path(c["path"]).with_name("solid.step")), 4)}
     except Exception as e:  # noqa: BLE001
         return {**c, "note": f"{type(e).__name__}: {str(e)[:120]}"}
 
