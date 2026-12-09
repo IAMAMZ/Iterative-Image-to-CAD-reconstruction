@@ -120,7 +120,7 @@ def work(c):
         s, b, a, note = fit(T, V, F, c["cam_scale"])
         fitted = mesh.copy()
         fitted.vertices = stretch(np.asarray(mesh.vertices, float), s)
-        out = {"aln_raw": cr.true_aln(mesh, c["part"]), "aln_free_fit": cr.true_aln(fitted, c["part"]),
+        out = {"aln_raw": cr.true_aln(mesh, c["part"], Path(c["path"]).with_name("solid.step")), "aln_free_fit": cr.true_aln(fitted, c["part"]),
                "free_before": b, "free_after": a, "factors": "/".join(f"{x:.3f}" for x in s), "note": note or ""}
         if c["cam_fit_path"]:
             out["aln_cam_fit"] = cr.true_aln(trimesh.load(c["cam_fit_path"], force="mesh"), c["part"])

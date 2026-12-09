@@ -39,7 +39,7 @@ for pid, items in ITEMS.items():
     tiles = []
     for label, d in items:
         m = trimesh.load(d / "solid.stl", force="mesh")
-        a = cr.true_aln(m, pid)
+        a = cr.true_aln(m, pid, d / "solid.step")
         if m.is_watertight:
             M, _ = rce.align(m, g)
             m = m.copy(); m.apply_transform(M)

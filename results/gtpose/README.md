@@ -1,5 +1,7 @@
 # Old vs new judge, with GT cameras and GT-free cameras (2026-12-09)
 
+> Rescored 2026-12-09: these aln numbers use mesh booleans, which gave 0 to valid solids with non-watertight meshes. `results/cad_iou/README.md` has the same tables with those programs scored on their CAD solids (all 49 parts).
+
 49 RealCAD test parts (`results/vlmjudge/parts49.txt`), Gemini 3.8 Flash, 6 edit rounds, launched by `launch.sh`.
 
 | setting | targets | one-shot | judge |

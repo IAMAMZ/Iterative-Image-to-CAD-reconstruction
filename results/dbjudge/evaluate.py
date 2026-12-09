@@ -23,7 +23,7 @@ SUF = "" if NAME == "dbjudge" else "_" + NAME
 
 def aln(args):
     path, part = args
-    return cr.true_aln(trimesh.load(path, force="mesh"), part)
+    return cr.true_aln(trimesh.load(path, force="mesh"), part, Path(path).with_name("solid.step"))
 
 
 def main():
