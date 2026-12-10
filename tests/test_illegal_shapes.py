@@ -70,6 +70,13 @@ WARNINGS = {
     # several pieces built on purpose (hole cutters) are fine once they are used up
     "cutter_bodies_ok": ("cutters = cq.Workplane().pushPoints([(-3, 0), (3, 0)]).circle(1).extrude(10)\n"
                          "result = cq.Workplane().box(10, 5, 5).cut(cutters)", []),
+    # moving the part keeps its volume and faces by design: not "no effect"
+    "rigid_moves_ok":  ("result = (cq.Workplane().box(10, 5, 5).rotate((0, 0, 0), (1, 0, 0), -90)"
+                        ".translate((0, 0, -7)).rotate((0, 0, 0), (0, 0, 1), 45)"
+                        ".mirror('YZ'))", []),
+    # mirror(union=True) adds a copy; on a part symmetric about the plane that changes nothing
+    "mirror_union_noop": ("result = cq.Workplane().box(10, 5, 5).mirror('YZ', union=True)",
+                          [("mirror", ["no_effect"])]),
 }
 
 
