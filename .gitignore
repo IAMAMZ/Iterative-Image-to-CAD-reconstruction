@@ -1,7 +1,11 @@
 # raw dataset downloads stay local, never committed
 data/raw/
-# full-resolution RealCAD originals (3.3 GB); tracked inputs are the downscaled copies in data/realcad/<split>/images
-data/realcad/src/
+# dataset inputs live on Hugging Face (CSC2529/image-to-cad-data); fetch with data/download.py
+data/deepcad/
+data/fusion360/
+data/realcad/
+# huggingface_hub download metadata written by data/download.py
+.cache/
 .venv/
 # run folders (refine.py -> runs/<date>_<name>/, tools -> runs/_scratch/); out/ is the old name
 runs/

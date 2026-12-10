@@ -16,7 +16,15 @@ Write a 3D part as code, then take pictures of it from fixed angles.
 
 ```sh
 uv sync                     # or: conda env create -f environment.yml
+hf auth login               # token of a CSC2529 org member (the dataset is private)
+uv run python data/download.py   # dataset inputs -> data/{deepcad,fusion360,realcad}/
 ```
+
+The dataset inputs (splits, meshes, poses, renders, RealCAD photos, masks) are not in git; they
+live in the Hugging Face dataset `CSC2529/image-to-cad-data`, and `data/download.py` fetches the
+revision pinned in it. After changing anything under those folders, upload it
+(`hf upload CSC2529/image-to-cad-data data/<folder> data/<folder> --repo-type dataset`) and bump
+`REVISION` in `data/download.py`.
 
 ## Run
 
