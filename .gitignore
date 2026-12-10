@@ -1,7 +1,11 @@
 # raw dataset downloads stay local, never committed
 data/raw/
-# full-resolution RealCAD originals (3.3 GB); tracked inputs are the downscaled copies in data/realcad/<split>/images
-data/realcad/src/
+# dataset inputs live on Hugging Face (CSC2529/image-to-cad-data); fetch with data/download.py
+data/deepcad/
+data/fusion360/
+data/realcad/
+# huggingface_hub download metadata written by data/download.py
+.cache/
 .venv/
 # run folders (refine.py -> runs/<date>_<name>/, tools -> runs/_scratch/); out/ is the old name
 runs/
@@ -12,16 +16,14 @@ __pycache__/
 *.pyc
 .pytest_cache/
 cadrille/checkpoints/
-cadrille/work_dirs/*
-!cadrille/work_dirs/f360_rl_test/
-!cadrille/work_dirs/f360_rl_dev/
-cadrille/work_dirs/f360_rl_dev/**/*_raw.stl
+# cadrille outputs live on Hugging Face (CSC2529/cadrille-outputs); fetch with data/download.py
+cadrille/work_dirs/
+cadrille/results/fusion360_test_gt/
 cadrille/dl.log
 .conda/
 
 # obsolete SFT / axis-view data moved out of the way (see archive/MANIFEST.jsonl)
-archive/*
-!archive/procedural/
+archive/
 
 # papers / proposal (not redistributed)
 priv/

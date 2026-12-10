@@ -3,7 +3,7 @@
     uv run python data/fusion360_targets.py                       # Stage 1 split
     uv run python data/fusion360_targets.py --split data/fusion360/test/ids.txt --limit 5
 
-reads   cadrille/results/fusion360_test_gt/<part>.stl   (committed; unit cube [0,1]^3)
+reads   cadrille/results/fusion360_test_gt/<part>.stl   (data/download.py --only cadrille; unit cube [0,1]^3)
 writes  data/generated/targets/fusion360/<part>/  laid out like a generate_solid.py output
           (layout.py): renders/<view>{,_mask,_depth}.png, internal/{depth.npz,info.json}
         plus gt.stl (the hidden true shape, for offline scoring only; the agent never reads it)

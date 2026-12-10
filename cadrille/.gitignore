@@ -4,7 +4,5 @@ data/cad-recode-v1.5
 data/text2cad
 data/deepcad_test_mesh
 data/fusion360_test_mesh
-work_dirs/*
-!work_dirs/f360_rl_test/
-!work_dirs/f360_rl_dev/
-work_dirs/f360_rl_dev/**/*_raw.stl
+work_dirs/
+results/fusion360_test_gt/

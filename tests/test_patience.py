@@ -10,6 +10,7 @@ import refine
 from cadrille_init import to_refine_program
 from refine import Branch
 
+from conftest import FIXTURES  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -80,7 +81,7 @@ def _run(f360_target, tmp_path, monkeypatch, decisions, *flags):
     init.mkdir(parents=True)
     name = f360_target.name
     (init / f"{name}.py").write_text(to_refine_program(
-        (ROOT / "cadrille" / "work_dirs" / "f360_rl_test" / "py" / f"{name}.py").read_text()))
+        (FIXTURES / f"{name}.py").read_text()))
     out = tmp_path / "run"
     refine.main([str(f360_target), "--init", str(init), "--backend", "echo", "--arm", "geo",
                  "--rounds", str(len(decisions)), "--out", str(out), *flags])
@@ -133,7 +134,7 @@ def test_branch_is_judged_against_the_anchor(f360_target, tmp_path, monkeypatch)
     init.mkdir()
     name = f360_target.name
     (init / f"{name}.py").write_text(to_refine_program(
-        (ROOT / "cadrille" / "work_dirs" / "f360_rl_test" / "py" / f"{name}.py").read_text()))
+        (FIXTURES / f"{name}.py").read_text()))
     refine.main([str(f360_target), "--init", str(init), "--backend", "echo", "--arm", "geo",
                  "--rounds", "2", "--patience", "2", "--out", str(tmp_path / "run")])
     assert len(seen) == 2 and seen[0] == seen[1]                # both vs round 0's report

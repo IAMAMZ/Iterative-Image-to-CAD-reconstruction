@@ -22,14 +22,16 @@ data/<dataset>/<split>/
 The 4 views are the "table" cameras of `cameras.json` (`top_left`, `top_right`, `top_front`, `top_back`).
 The old 6 axis views are in `archive/` (git-ignored).
 
-Everything here is tracked in git except two folders of original downloads and the git-ignored `archive/` at the repo root:
+The scripts here are in git; the three dataset folders (`deepcad/`, `fusion360/`, `realcad/`) are not. They live in the
+private Hugging Face dataset `CSC2529/image-to-cad-data`: run `uv run python data/download.py` to fetch the pinned
+revision into the paths above. Not on Hugging Face either, besides the git-ignored `archive/` at the repo root:
 
 | not in git | what it is | how to get it |
 |---|---|---|
 | `realcad/src/` (3.3 GB) | full-resolution RealCAD photos, `src/cad_real/<group>/<id>/{1..4}.jpg` (4032x3024) | ask Metom for a copy and unpack it to that path. Only needed to regenerate the downscaled inputs with `python make_realcad_images.py` |
-| `raw/` | Fusion360 source meshes `raw/fusion360_test_mesh` (Hugging Face `maksimko123/fusion360_test_mesh`) and DeepCAD json archives | only needed to re-render / rebuild; the renders, poses and meshes below are already tracked |
+| `raw/` | Fusion360 source meshes `raw/fusion360_test_mesh` (Hugging Face `maksimko123/fusion360_test_mesh`) and DeepCAD json archives | only needed to re-render / rebuild; the renders, poses and meshes are already in the HF dataset |
 
-The RealCAD photos in `realcad/<split>/images/` are the tracked, downscaled inputs (long side 1024 px, made by `make_realcad_images.py`); the originals are not in git.
+The RealCAD photos in `realcad/<split>/images/` are the downscaled inputs (long side 1024 px, made by `make_realcad_images.py`, in the HF dataset); the originals are not in git.
 The originals carry no EXIF (no focal length / phone model), so RealCAD camera intrinsics are unknown and must be estimated.
 
 ### RealCAD masks, cameras and depth (from the photos only)

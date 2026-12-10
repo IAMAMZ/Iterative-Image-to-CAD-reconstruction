@@ -8,15 +8,15 @@ import trimesh
 
 from cadrille_init import fit_scale, placement_code, to_refine_program
 from compare import compare
-from conftest import PART
+from conftest import FIXTURES, PART
 from eval3d import evaluate
 from generate_solid import render_mesh
 from rig import load_rig
 from view_weights import measure_bbox, view_weights
 
 ROOT = Path(__file__).resolve().parents[1]
-CADRILLE_PY = ROOT / "cadrille" / "work_dirs" / "f360_rl_test" / "py"
-CADRILLE_SCORES = ROOT / "cadrille" / "work_dirs" / "f360_rl_test" / "scores.json"
+CADRILLE_PY = FIXTURES                                  # cadrille-rl program for PART
+CADRILLE_SCORES = FIXTURES / "cadrille_scores.json"     # its row of f360_rl_test/scores.json
 
 
 def _as_candidate(mesh, target, out):
@@ -79,6 +79,8 @@ def test_fit_scale_recovers_a_known_scale(f360_target):
     assert fitted > unscaled
 
 
+@pytest.mark.skipif(not (ROOT / "data" / "fusion360" / "stage1.txt").exists(),
+                    reason="needs the dataset: uv run python data/download.py --only fusion360")
 def test_tuning_set_is_disjoint_from_the_evaluation_split():
     d = ROOT / "data" / "fusion360"
     stage1, tuning = set((d / "stage1.txt").read_text().split()), set((d / "tuning.txt").read_text().split())
@@ -94,7 +96,7 @@ FLAT = "23881_bec7f38c_0003"     # 200 x 200 x ~5: a small z offset costs a lot 
 def flat_target(tmp_path_factory):
     from data.fusion360_targets import build_target
     root = tmp_path_factory.mktemp("flat")
-    build_target(FLAT, root, load_rig())
+    build_target(FLAT, root, load_rig(), gt_dir=FIXTURES)
     return root / FLAT
 
 

@@ -14,7 +14,7 @@ import realcad_eval as re_
 
 ROOT = Path(__file__).resolve().parents[1]
 TGT = ROOT / "data" / "generated" / "targets"
-MESH = ROOT / "data" / "realcad" / "test50" / "meshes" / "00017363.stl"   # tracked in git
+MESH = Path(__file__).resolve().parent / "fixtures" / "00017363.stl"   # RealCAD test50 GT mesh
 needs_targets = pytest.mark.skipif(
     not all((TGT / s / "00017363").exists() for s in ("realcad_test50", "realcad_test50_gt")),
     reason="build both target splits: data/realcad_targets.py (realcad_test50 and _gt)")

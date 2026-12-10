@@ -14,6 +14,7 @@ from compare import BOTH, BROKE, FIXED, STILL_WRONG, edit_effect_image
 from geo_check import edit_delta, geo_accept
 from summarize_runs import normalize_program
 
+from conftest import FIXTURES  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -104,7 +105,7 @@ def _run(f360_target, tmp_path, *flags, rounds=5):
     init.mkdir(parents=True)
     name = f360_target.name
     (init / f"{name}.py").write_text(to_refine_program(
-        (ROOT / "cadrille" / "work_dirs" / "f360_rl_test" / "py" / f"{name}.py").read_text()))
+        (FIXTURES / f"{name}.py").read_text()))
     out = tmp_path / "run"
     refine.main([str(f360_target), "--init", str(init), "--backend", "echo", "--arm", "geo",
                  "--rounds", str(rounds), "--out", str(out), *flags])
@@ -164,7 +165,7 @@ def test_gate_off_judge_arm_runs_blind_to_the_checker(f360_target, tmp_path, mon
     init.mkdir(parents=True)
     name = f360_target.name
     (init / f"{name}.py").write_text(to_refine_program(
-        (ROOT / "cadrille" / "work_dirs" / "f360_rl_test" / "py" / f"{name}.py").read_text()))
+        (FIXTURES / f"{name}.py").read_text()))
     out = tmp_path / "run"
     monkeypatch.setattr(vlm, "ECHO_NO_CHANGE_P", 0.0)   # the test needs built edits
     refine.main([str(f360_target), "--init", str(init), "--backend", "echo", "--arm", "premise",
