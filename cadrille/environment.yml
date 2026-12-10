@@ -1,3 +1,6 @@
+# Conda env for the GPU side: cadrille inference (run_one.py, eval_*.py, batch_eval.py) and
+# data/fit_realcad_pose.py (torch). Everything else runs in the uv env (pyproject.toml).
+#   conda env create -f cadrille/environment.yml
 name: image-to-cad
 channels:
   - conda-forge
@@ -7,6 +10,7 @@ dependencies:
   - trimesh
   - numpy
   - scipy
+  - matplotlib
   - networkx
   - pillow
   - scikit-image

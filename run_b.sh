@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runbook B (docs/ABLATION_RUN_B.md), started in the background so a closed terminal or a
+# Runbook B (results: results/run_b/README.md), started in the background so a closed terminal or a
 # logged-out shell doesn't stop it. The configs are split over LANES lanes; each lane runs its
 # configs one after another, so at most LANES runs call Gemini at the same time.
 #

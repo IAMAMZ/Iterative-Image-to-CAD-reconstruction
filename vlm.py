@@ -406,7 +406,7 @@ def refine_prompt(program, lo, hi, cand_size=None, *, n_images=2, residual_table
     return "\n".join(lines)
 
 
-# --------------------------------------------- edit feedback (docs/FEEDBACK_PLAN.md)
+# --------------------------------------------- edit feedback (refine.py --feedback)
 FEEDBACK_RULE = ("Use these attempts: do not repeat a rejected change. If its feature was right "
                  "but the size or position was off, try a different size or the other "
                  "direction; otherwise fix a different difference.")

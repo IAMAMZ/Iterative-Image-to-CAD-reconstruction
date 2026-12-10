@@ -451,7 +451,7 @@ def _judge_reason(judge_d):
 
 
 class Branch:
-    """`--patience K` (docs/ABLATION_PLAN.md F): depth-limited backtracking on one path.
+    """`--patience K` (ablation F, results/ablation): depth-limited backtracking on one path.
     `anchor` is the last committed state, `head` the state the agent edits. Every built edit
     is judged against the anchor, never its parent, so a run of bad steps cannot drift:
       commit      the check passes vs the anchor       anchor = head = new, steps = 0
@@ -528,7 +528,7 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
     # what the keep decision uses (--gate-signal); the agent's evidence still follows `sig`
     gsig = sig if opts.gate_signal == "same" else opts.gate_signal
     gate = opts.gate == "on"
-    # edit feedback (docs/FEEDBACK_PLAN.md): what each arm may be told about its own edits
+    # edit feedback (--feedback): what each arm may be told about its own edits
     fb = opts.feedback
     fb_geo = spec["residuals"]                     # arms that see the geometric evidence
     fb_log = spec["accept"] != "always" or not gate  # gsolver keeps everything: history only
@@ -1087,7 +1087,7 @@ def main(argv=None):
     ap.add_argument("--box-tie", type=float, default=0.01,
                     help="--judge depthbox: box-IoU changes within this go to the relief score")
     ap.add_argument("--feedback", default="image", choices=["none", "text", "image"],
-                    help="edit feedback (docs/FEEDBACK_PLAN.md): text = attempt log of edits "
+                    help="edit feedback: text = attempt log of edits "
                          "not kept since the last kept one, round history and repeat guard; "
                          "image = text + an edit-effect image of the latest attempt")
     ap.add_argument("--gate", default="on", choices=["on", "off"],
