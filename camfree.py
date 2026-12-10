@@ -279,7 +279,8 @@ def repose(target_dir: Path, cand_dir: Path, warm=None, judge=True) -> dict:
     rig["znear"], rig["zfar"] = min(rig["znear"], 1e-3), max(rig["zfar"], 1e3)
     info = json.loads(layout.info(cand_dir).read_text())
     render_mesh(mesh, cand_dir, rig, T.norm, info)
-    js = judge_score(target_dir, cand_dir) if judge else         {"free": float(np.mean([v for v, _ in fit.values()])), "views": {}}   # judge=False: logged only
+    js = (judge_score(target_dir, cand_dir) if judge     # judge=False: logged only
+          else {"free": float(np.mean([v for v, _ in fit.values()])), "views": {}})
     out = {"free": js["free"], "views": js["views"],          # the keep score (any pose, cold)
            "shown_iou": {n: round(float(v), 4) for n, (v, _) in fit.items()},   # at the posed images
            "poses": {n: [float(a) for a in x] for n, (_, x) in fit.items()}, "view_desc": desc}
@@ -338,7 +339,6 @@ def relief_score(target_dir: Path, cand_dir: Path, tilt=10.0):
     """the tie-breaker: at per-view poses resting on a face (free_fit tilt), the program's depth vs the photo's
     depth after a per-view scale + shift; minus the mean over views of median error / target depth range."""
     global _REND
-    from PIL import Image
     T = Target(target_dir)
     mesh = trimesh.load(cand_dir / "solid.stl", force="mesh")
     V = (np.asarray(mesh.vertices, float) - T.c) * T.s
@@ -366,11 +366,6 @@ def relief_score(target_dir: Path, cand_dir: Path, tilt=10.0):
         rng = np.percentile(dt[mt & (dt > 0)], 95) - np.percentile(dt[mt & (dt > 0)], 5)
         errs.append(np.median(np.abs(dt[both] - A @ coef)) / max(rng, 1e-9))
     return -float(np.mean(errs)) if errs else None
-
-
-def load(cand_dir: Path):
-    p = layout.internal(cand_dir, FILE)
-    return json.loads(p.read_text()) if p.exists() else None
 
 
 def main():

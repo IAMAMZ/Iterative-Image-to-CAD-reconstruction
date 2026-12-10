@@ -465,8 +465,7 @@ def score_candidate(job):
                    orc_aln=orc_cd(g, p_al, orc_factor(part, split)))
         step = Path(mesh_path).with_name("solid.step")
         if cad and gt_closed and (not closed or a is None) and frame == "target" and step.exists():
-            sys.path.insert(0, str(ROOT / "data"))   # --cad: same alignment, IoU on the solids
-            import cad_iou
+            import cad_iou                           # --cad: same alignment, IoU on the solids
             r = cad_iou.aln_cad_mesh(pred, step, part)
             out.update(iou_aln=r["aln_cad"] or 0.0, cad_scored=r["status"])
         raw, cad, cd = cadrille_protocol(g, pred) if closed and gt_closed else (None, None, None)

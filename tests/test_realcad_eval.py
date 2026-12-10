@@ -101,7 +101,6 @@ def test_frame_free_scores_ignore_a_mirrored_registration(tmp_path):
     """00026341's VGGT cameras fit the GT-fit ones only mirrored (camera_similarity scale < 0).
     reg must then be left out, and aln / cad must not go through that registration: the GT,
     turned and scaled arbitrarily, still scores as the GT."""
-    import trimesh
     t = TGT / "realcad_test50" / "00026341"
     g = re_.gt_cad("00026341", re_.split_dir(t))
     T = np.eye(4)

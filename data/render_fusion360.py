@@ -21,7 +21,6 @@ scale = 1 / bounding-sphere radius about that centre.
 import argparse
 import json
 import random
-import sys
 import zlib
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path

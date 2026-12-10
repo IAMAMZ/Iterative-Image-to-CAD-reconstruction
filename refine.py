@@ -222,7 +222,6 @@ def settings(backend: str) -> dict:
     """Constants that change results but are not command-line flags, written into every
     run's config.json so a run folder says which values it used (audit N6)."""
     import inspect
-    import compare as compare_mod
     import geo_check
     import view_weights as vw
     gate = inspect.signature(geo_check.geo_accept).parameters   # not refine.geo_accept (tests stub it)
@@ -729,7 +728,7 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
                 geo_d = {**geo_d, "box_before": bb, "box_after": bn, "sil_face_before": sb, "sil_face_after": sn,
                          "decided_by": "boxsil", "gain": gain,
                          "reason": None if geo_keep else "depth-box proportions + outline did not improve"}
-            if CAMFREE and JUDGE == "depthbox":   # proportions from depth; near-ties go to the relief score
+            if JUDGE == "depthbox":   # (implies --camfree) proportions from depth; near-ties go to the relief score
                 bb, bn = base["camfree"]["box"], new["camfree"]["box"]
                 gd = {"box_before": bb, "box_after": bn}
                 if bb is not None and bn is not None and abs(bn - bb) > BOX_TIE:
@@ -747,7 +746,6 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
             a, b = base["e3d"].get("iou3d"), new["e3d"].get("iou3d")
             judge_d = None
             mode = spec["accept"]
-            gate = opts.gate == "on"
             need_judge = opts.shadow_judge or (gate and (
                 mode == "judge" or (mode == "hybrid" and (geo_keep or geo_d["inconclusive"]))))
             if need_judge:
@@ -1198,7 +1196,8 @@ def main(argv=None):
                               json.loads(layout.info(target).read_text()).get("view_desc"))
                 agent.bbox_source = "hull" if bbox_src == "hull" else None
                 if args.bbox_from == "depthview":     # camera-free depth sizes for the round-0 prompt
-                    sys.path.insert(0, str(ROOT / "data"))
+                    if str(ROOT / "data") not in sys.path:
+                        sys.path.insert(0, str(ROOT / "data"))
                     import depth_box
                     pr, nv = depth_box.target_sizes(target)
                     if pr is not None:

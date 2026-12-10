@@ -54,7 +54,6 @@ LDV_SIG = 0.05                                        # per-view camera distance
 LAM = 0.002           # prior weight per squared z-score / 2, in units of (1 - IoU): a tie-breaker, not a constraint
 POLISH_W, POLISH_EVALS = 256, 600
 VIEWS = (1, 2, 3, 4)
-torch.set_num_threads(max(1, torch.get_num_threads()))
 
 
 # ------------------------------------------------------------------ geometry helpers
@@ -193,7 +192,7 @@ class Fit:
     def soft_sil(self, pts, w, blur):
         h = w * H0 // W0
         u, v = self.project(pts, w)
-        B, V, N = u.shape
+        B, V, _ = u.shape
         u, v = u - 0.5, v - 0.5
         x0, y0 = torch.floor(u), torch.floor(v)
         img = torch.zeros(B * V * h * w)

@@ -81,13 +81,6 @@ def render_view(mesh, front, distance=0.9, size=500, fov_deg=60.0):
     return Image.fromarray((img * 255).astype(np.uint8))
 
 
-def make_grid_soft(mesh, img_size=128):
-    views = [render_view(mesh, f).resize((img_size, img_size), Image.LANCZOS) for f in FRONTS]
-    views = [ImageOps.expand(v, border=3, fill='black') for v in views]
-    a = [np.array(v) for v in views]
-    return Image.fromarray(np.vstack((np.hstack(a[:2]), np.hstack(a[2:]))))
-
-
 def o3d_view(o3d_mesh, front, distance=-0.9, size=500, img_size=128):
     """Exact copy of dataset.mesh_to_image (open3d offscreen)."""
     import open3d

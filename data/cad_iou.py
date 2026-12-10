@@ -36,7 +36,7 @@ def _gt(part):
 
 def _moved(shape, M):
     """shape moved by the 4x4 similarity M (uniform scale x rotation + translation)"""
-    from OCP.gp import gp_Trsf
+    from OCP.gp import gp_Pnt, gp_Trsf
     from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
     import cadquery as cq
     A = M[:3, :3]
@@ -47,7 +47,7 @@ def _moved(shape, M):
     R = A / s
     T.SetValues(*R[0], M[0, 3], *R[1], M[1, 3], *R[2], M[2, 3])   # rotation + translation
     S = gp_Trsf()
-    S.SetScale(__import__("OCP.gp", fromlist=["gp_Pnt"]).gp_Pnt(0, 0, 0), float(s))
+    S.SetScale(gp_Pnt(0, 0, 0), float(s))
     T.Multiply(S)                                                  # x -> R (s x) + t
     return cq.Shape.cast(BRepBuilderAPI_Transform(shape.wrapped, T, True).Shape())
 

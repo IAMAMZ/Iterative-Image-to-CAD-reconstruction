@@ -73,7 +73,7 @@ def placement_code(scale: float) -> str:
 
 
 # ------------------------------------------------------------------ placement
-def _render_metrics(mesh, target_dir, rig, renderer, norm, center, target_views):
+def _render_metrics(mesh, rig, renderer, norm, center, target_views):
     """Render `mesh` (target units) centred at `center` in the target frame -> compare report."""
     from compare import view_metrics
     from rig import normalize, render_rig
@@ -102,7 +102,7 @@ def fit_scale(mesh, target_dir: Path, rig: dict, weights=None, lo=0.7, hi=1.4, i
             if s not in cache:
                 m = mesh.copy()
                 m.apply_scale(s)
-                cache[s] = geo_score(_render_metrics(m, target_dir, rig, r, norm, center, tv),
+                cache[s] = geo_score(_render_metrics(m, rig, r, norm, center, tv),
                                      weights)
             return cache[s]
         grid = np.exp(np.linspace(math.log(lo), math.log(hi), 13))
@@ -139,9 +139,8 @@ def build_mesh(src: str, work: Path, sandboxed=False):
 def convert(args):
     from rig import load_rig_for
     src_dir = cadrille_run(args.tag) / "py"
-    if not src_dir.is_dir():          # SFT outputs were moved to the git-ignored archive/
-        raise SystemExit(f"{src_dir} not found: only the RL outputs are in the repo "
-                         "(SFT is archived, see archive/MANIFEST.jsonl); use --tag rl")
+    if not src_dir.is_dir():
+        raise SystemExit(f"{src_dir} not found: run `uv run python data/download.py --only cadrille`")
     out = args.out or ROOT / "data" / "generated" / "init" / f"cadrille_{args.tag}"
     out.mkdir(parents=True, exist_ok=True)
     scores = {r["id"]: r for r in json.loads(
@@ -242,7 +241,7 @@ def main():
     t = sub.add_parser("tune", help="tuning set outside the Stage 1 parts (for pilots)")
     t.add_argument("--per-bin", type=int, default=3)
     c = sub.add_parser("convert")
-    c.add_argument("--tag", default="rl", choices=["rl", "sft"])
+    c.add_argument("--tag", default="rl", choices=["rl"])   # only the RL outputs are kept
     c.add_argument("--targets", type=Path, default=TARGETS)
     c.add_argument("--out", type=Path, default=None)
     c.add_argument("--limit", type=int, default=None)

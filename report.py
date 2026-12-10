@@ -100,7 +100,7 @@ def start_label(cfg):
 
 
 # ------------------------------------------------------------------ per part
-def compare_png(part_dir: Path, target: Path | None, columns, out: Path, tile=200, head=24):
+def compare_png(target: Path | None, columns, out: Path, tile=200, head=24):
     """columns: [(label, rendered-solid dir)]. Rows: the 4 renders, then 4 depth-error maps
     (the target column shows its own depth map there)."""
     cols = [("target", target)] + columns
@@ -199,7 +199,7 @@ def arm_table(summary, arms):
     return lines
 
 
-def results_md(root, cfg, summary, parts, arms, init_iou, finals):
+def results_md(root, summary, parts, arms, init_iou, finals):
     lines = [f"# Results: {root.name}", "",
              "3D IoU against the hidden ground-truth shape (1 = identical). The agent never "
              "sees it; it is the offline score.", "", "## Per arm", "", *arm_table(summary, arms),
@@ -336,14 +336,14 @@ def write(root: Path, finished=False):
             if fin is not None:
                 cols.append((f"{a} {_f(fin.get('iou3d'))}", part_dir / a / "final"))
         target = targets.get(p)
-        compare_png(part_dir, target if target and target.exists() else None, cols,
+        compare_png(target if target and target.exists() else None, cols,
                     part_dir / "compare.png")
         scores_md(p, part_dir, target, arms, rows, finals, init_iou.get(p), cfg)
     try:
         progress.write(root, cfg, start_label(cfg))
     except Exception as e:  # noqa: BLE001
         print(f"  (progress figures skipped: {type(e).__name__}: {e})")
-    results_md(root, cfg, summary, parts, arms, init_iou, finals)
+    results_md(root, summary, parts, arms, init_iou, finals)
     readme_md(root, cfg, summary, parts, arms, finals, finished)
 
 

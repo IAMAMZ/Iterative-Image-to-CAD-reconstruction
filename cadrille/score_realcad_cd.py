@@ -13,7 +13,6 @@ axis-aligned rotations by this CD. Each CD is averaged over --seeds point sampli
 """
 import argparse
 import json
-from pathlib import Path
 
 import numpy as np
 import trimesh

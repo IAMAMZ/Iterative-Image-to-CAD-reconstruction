@@ -218,7 +218,7 @@ class OpTrace:
                                         message=str(e) or "(the kernel gave no message)",
                                         hint=exception_hint(name, etype))
                     raise IllegalOperation(rec) from e
-                trace._check(name, args, kwargs, self_wp, out, before)
+                trace._check(name, args, kwargs, out, before)
                 return out
             finally:
                 trace._depth -= 1
@@ -227,7 +227,7 @@ class OpTrace:
         traced.__name__ = name
         return traced
 
-    def _check(self, name, args, kwargs, wp_in, out, before):
+    def _check(self, name, args, kwargs, out, before):
         if not isinstance(out, cq.Workplane):
             return
         if name in SELECTORS and not out.objects:
@@ -326,10 +326,6 @@ class OpTrace:
         Path(path).write_text("".join(json.dumps(s) + "\n" for s in self.steps))
 
     # -- summaries
-    @property
-    def errors(self):
-        return [s for s in self.steps if s["status"] == "error"]
-
     @property
     def warnings(self):
         return [s for s in self.steps if s["status"] == "warning"]

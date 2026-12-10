@@ -124,7 +124,7 @@ def score_part(pid, pred, crop, split="test50"):
     Kp = pred["intrinsics"].astype(np.float64)
     dep = pred["depth"].astype(np.float32)
     H, W = dep.shape[-2:]
-    box, size = crop["box"], crop["size"]
+    box = crop["box"]
     s_img = box[2] / W                                     # crop px -> photo px
     # reference cameras (object frame, OpenCV w2c)
     Rg, Cg = [], []

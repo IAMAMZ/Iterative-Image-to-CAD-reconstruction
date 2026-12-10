@@ -39,7 +39,8 @@ def main():
                     if not all((im / "mask" / f"{v}.png").exists() for v in spec["views"]):
                         miss["masks"] += 1
                     d = im / "depth.npz"
-                    if not d.exists() or not set(np.load(d).files) <= set(spec["views"]) or                             (not image_only and sorted(np.load(d).files) != sorted(spec["views"])):
+                    if not d.exists() or not set(np.load(d).files) <= set(spec["views"]) or \
+                            (not image_only and sorted(np.load(d).files) != sorted(spec["views"])):
                         miss["depth"] += 1
                     if not (root / "poses" / f"{p}.json").exists():
                         miss["poses"] += 1

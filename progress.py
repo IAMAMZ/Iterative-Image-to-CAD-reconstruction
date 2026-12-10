@@ -254,7 +254,7 @@ def _f(x):
     return "–" if x is None else f"{x:.3f}"
 
 
-def overview(root: Path, arms, traj, out: Path):
+def overview(arms, traj, out: Path):
     parts = sorted({p for p, _ in traj}, key=lambda p: min(
         (traj[p, a]["start"] for a in arms if (p, a) in traj and traj[p, a]["start"] is not None),
         default=2))
@@ -298,7 +298,7 @@ def write(root: Path, cfg=None, start_name="start"):
     for p in sorted({p for p, _ in traj}):
         t = targets.get(p)
         part_figure(root / "parts" / p, t if t and t.exists() else None, arms, traj, start_name)
-    overview(root, arms, traj, root / "results" / "figures" / "progress_by_part.png")
+    overview(arms, traj, root / "results" / "figures" / "progress_by_part.png")
 
 
 def main():

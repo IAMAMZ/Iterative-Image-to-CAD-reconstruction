@@ -248,8 +248,6 @@ def views_text(views=None, desc=None):
                                            for p, v in zip(GRID_POS, views)))
 
 
-VIEWS_TEXT = views_text()
-
 
 def bbox_text(lo, hi, one_view=False, source=None, sizes=None):
     size = [h - l for l, h in zip(lo, hi)]

@@ -95,7 +95,6 @@ def gen(args):
 
 # ------------------------------------------------------------------ scoring
 def _worker(tag, name, q):
-    import trimesh
     row = {'id': name, 'valid': False, 'iou': None, 'cd_x1000': None, 'error': ''}
     try:
         t = time.time()
@@ -197,7 +196,6 @@ def table(args):
                             r.get('n_tokens', ''), r.get('error', '')]
             w.writerow(row)
     stats = {t: _stats([per[t][i] for i in ids if i in per[t]], len(ids)) for t in args.tags}
-    paper = {'sft': (0.20, 77.6, 3.2), 'rl': (0.17, 84.6, 0.0)}
     L = ['# cadrille on Fusion360 test (4-view image input)', '',
          f'{len(ids)} parts from `data/fusion360/test/ids.txt` (our seeded 20% of the 1725 Fusion360 test meshes). '
          'Protocol follows cadrille `evaluate.py`: prediction and GT both normalised into the unit cube by bbox; '

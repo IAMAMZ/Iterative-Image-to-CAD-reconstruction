@@ -26,10 +26,6 @@ answer on a closed mesh (the boolean refuses a non-manifold edge, pieces overlap
 or a piece is an inner void), it falls back to vertical ray casting with a parity inside test
 (`ray_overlap`, ~0.002 typical error at RAY_N = 500). `iou_method` records which was used.
 A mesh is open only if it has boundary edges (`is_closed`), not merely non-manifold ones.
-
-`failed()` gives the values for a candidate that does not build: overlap scores 0
-(CADCodeVerify's convention), distances None (summaries report them over valid ones and
-give the compile rate next to them).
 """
 import argparse
 import json
@@ -347,12 +343,6 @@ def properties(mesh: trimesh.Trimesh) -> dict:
             "through_holes": int(sum(max(0, round((2 - p.euler_number) / 2)) for p in pieces)),
             "centroid_x": float(mesh.centroid[0]), "centroid_y": float(mesh.centroid[1]),
             "centroid_z": float(mesh.centroid[2])}
-
-
-def failed() -> dict:
-    """Scores for a program that never built: overlap 0, distances undefined."""
-    return {"iou3d": 0.0, "iogt": 0.0, "chamfer_x1000": None, "hausdorff": None,
-            "f1": 0.0, "normal_consistency": 0.0, "iou3d_cad": 0.0, "cd_cad": None}
 
 
 def main():

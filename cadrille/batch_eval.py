@@ -11,9 +11,7 @@ Chamfer distance on 8192 sampled points (x1000 reported). An invalid program cou
 """
 import argparse
 import json
-import os
 import time
-import traceback
 from pathlib import Path
 
 import numpy as np

@@ -19,7 +19,6 @@ Raw meshes and checkpoints are git-ignored; point F360_SRC / --ckpt at a checkou
 """
 import argparse
 import json
-import os
 from pathlib import Path
 
 import numpy as np
