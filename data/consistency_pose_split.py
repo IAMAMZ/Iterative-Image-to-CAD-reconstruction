@@ -7,8 +7,12 @@ VGGT's depth is multiplied by the refined depth scale, so cameras and depth shar
 stays VGGT's object frame (view 1 is not moved). Parts with fewer than 2 views with depth have no
 pick and keep VGGT's cameras.
 
-    python data/consistency_pose_split.py --ids $(cat results/realcad_gtposes/parts8.txt)
-    python data/realcad_targets.py --split data/realcad/test50_pc --gt-poses data/realcad/test50_gt/poses
+Default: the paper's VGGT run (data/realcad/test50, scores results/pose_consistency) -> data/realcad/test50_pc.
+--vggt v2: the re-run VGGT (test50_v2, scores results/pose_consistency_v2) -> data/realcad/test50_v2_pc.
+
+    python data/pose_consistency.py [--vggt v2]            # score the candidate cameras (once)
+    python data/consistency_pose_split.py [--vggt v2]      # write the split
+    python data/realcad_targets.py --split data/realcad/test50_pc     # (or test50_v2_pc) build the targets
 """
 import argparse
 import os
@@ -70,12 +74,18 @@ def one(p, a, rows):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--src", type=Path, default=RC / "test50")
-    ap.add_argument("--out", type=Path, default=RC / "test50_pc")
-    ap.add_argument("--scores", type=Path, default=pc.ROOT / "results" / "pose_consistency" / "scores.csv")
+    ap.add_argument("--vggt", default="paper", choices=["paper", "v2"],
+                    help="paper = the paper's VGGT run (test50, default); v2 = the re-run VGGT (test50_v2)")
+    ap.add_argument("--src", type=Path, default=None, help="default data/realcad/test50 (--vggt v2: test50_v2)")
+    ap.add_argument("--out", type=Path, default=None, help="default <src>_pc")
+    ap.add_argument("--scores", type=Path, default=None,
+                    help="default results/pose_consistency/scores.csv (--vggt v2: pose_consistency_v2)")
     ap.add_argument("--ids", nargs="*", default=None)
     ap.add_argument("--jobs", type=int, default=4)
     a = ap.parse_args()
+    a.src = a.src or RC / ("test50" if a.vggt == "paper" else "test50_v2")
+    a.out = a.out or a.src.with_name(a.src.name + "_pc")
+    a.scores = a.scores or pc.ROOT / "results" / ("pose_consistency" + ("_v2" if a.vggt == "v2" else "")) / "scores.csv"
     lines = [l.strip() for l in (a.src / "ids.txt").read_text().splitlines() if l.strip()]
     ids = a.ids or [l.split("/")[-1] for l in lines]
     rows = list(csv.DictReader(open(a.scores, encoding="utf-8")))

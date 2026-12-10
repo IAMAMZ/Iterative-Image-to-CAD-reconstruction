@@ -43,3 +43,4 @@ data/realcad/test50_gt_vggtdepth_hullscaled/
 # score cache of results/synth_judge/replay.py
 results/synth_judge/scores.pkl
 results/gtpose/nonzero.py
+data/realcad/test50_pcpaper/

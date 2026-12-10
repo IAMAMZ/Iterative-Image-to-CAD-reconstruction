@@ -4,6 +4,7 @@
     uv run python realcad_eval.py --glob 'runs/*_rcpilot_*' --parts data/realcad/test50_dev.txt
     uv run python realcad_eval.py --external cadrille=DIR           # DIR/<part>.stl, any frame
     uv run python realcad_eval.py --repair       # sensitivity analysis -> results/realcad/repaired
+    uv run python realcad_eval.py --cad          # open meshes' aligned IoU on their CAD solids (not the default)
 
 Plan and pre-registered comparisons: results/realcad/PLAN.md. Reads files only; never calls a
 model; nothing here reaches the loop.
@@ -411,14 +412,16 @@ def cadrille_protocol(gt, pred):
 
 # ------------------------------------------------------------------ scoring one candidate
 def score_candidate(job):
-    """job = (target dir or None, candidate mesh path, part, split dir, frame[, repair])
+    """job = (target dir or None, candidate mesh path, part, split dir, frame[, repair[, cad]])
     -> metrics. frame "target": the mesh is in the target frame (refine.py output); "free":
     unknown frame (an external prediction): only the frame-free protocols apply. repair:
-    the --repair sensitivity analysis (repaired()); `watertight` stays the mesh's own."""
+    the --repair sensitivity analysis (repaired()); `watertight` stays the mesh's own. cad: --cad,
+    an open mesh's iou_aln is taken on its CAD solid (data/cad_iou.py) instead of scoring 0."""
     import trimesh
     import eval3d
     target, mesh_path, part, split, frame = job[:5]
     repair = len(job) > 5 and bool(job[5])
+    cad = len(job) > 6 and bool(job[6])
     split = Path(split)
     out = {}
     try:
@@ -460,6 +463,12 @@ def score_candidate(job):
         a = iou(g, p_al) if closed and gt_closed else None
         out.update(info, iou_aln=zero(0.0 if a is None else a),
                    orc_aln=orc_cd(g, p_al, orc_factor(part, split)))
+        step = Path(mesh_path).with_name("solid.step")
+        if cad and gt_closed and (not closed or a is None) and frame == "target" and step.exists():
+            sys.path.insert(0, str(ROOT / "data"))   # --cad: same alignment, IoU on the solids
+            import cad_iou
+            r = cad_iou.aln_cad_mesh(pred, step, part)
+            out.update(iou_aln=r["aln_cad"] or 0.0, cad_scored=r["status"])
         raw, cad, cd = cadrille_protocol(g, pred) if closed and gt_closed else (None, None, None)
         out.update(iou_cad=zero(0.0 if cad is None else cad),
                    iou_cad_raw=zero(0.0 if raw is None else raw), cd_cad_x1000=cd)
@@ -636,10 +645,13 @@ def main():
     ap.add_argument("--repair", action="store_true",
                     help="sensitivity analysis (PLAN.md Deviation 7): score meshes that are "
                          "open only in how they were stored as repaired (see repaired())")
+    ap.add_argument("--cad", action="store_true",
+                    help="aligned IoU of an open (non-watertight) mesh on its CAD solid (solid.step, OpenCASCADE "
+                         "booleans, data/cad_iou.py) instead of 0; off = the paper's strict rule")
     ap.add_argument("--jobs", type=int, default=8)
     args = ap.parse_args()
     if args.out is None:
-        args.out = ROOT / "results" / "realcad" / ("repaired" if args.repair else "")
+        args.out = ROOT / "results" / "realcad" / ("repaired" if args.repair else "") / ("cad" if args.cad else "")
     parts = [l.strip() for l in args.parts.read_text().splitlines() if l.strip()]
 
     rows, jobs, missing = [], {}, defaultdict(list)
@@ -677,7 +689,7 @@ def main():
                         d = st["dirs"][stage]
                         key = str(d / "solid.stl")
                         jobs[key] = (str(target), key, part, str(split_dir(target)), "target",
-                                     args.repair)
+                                     args.repair, args.cad)
                         row["_job"] = key
                     rows.append(row)
     for spec in args.external:
@@ -708,7 +720,7 @@ def main():
             "cd_cad_x1000", "aln_scale", "aln_start", "watertight", "gt_watertight",
             "logged_iou3d", "vggt_flag", "gt95", "min_sep_deg", "cam_class", "bbox_source",
             "stop", "rounds_run",
-            "wall_minutes", "cost_usd", "note"] + (["repaired", "repair"] if args.repair else [])
+            "wall_minutes", "cost_usd", "note"] + (["repaired", "repair"] if args.repair else []) + (["cad_scored"] if args.cad else [])
     with open(args.out / "realcad_eval.csv", "w", newline="") as f:
         w = csv.DictWriter(f, cols, extrasaction="ignore")
         w.writeheader()
