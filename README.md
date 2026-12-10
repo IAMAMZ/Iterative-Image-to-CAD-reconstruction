@@ -187,7 +187,6 @@ Files:
   cadrille-protocol IoU/CD (round 0 reproduces `cadrille/results/fusion360_test.md`).
 - `summarize_runs.py`, `figures.py` — tables and plots; `report.py` — a run's README, results.md and
   per-part pages (called by refine.py); `progress.py` — the round-by-round figures. `layout.py` — where files live in a rendered-solid folder.
-- `archive/procedural/` — the old random-part generator used to test the renderer.
 
 ## Real photos (RealCAD / OpenRealCAD)
 

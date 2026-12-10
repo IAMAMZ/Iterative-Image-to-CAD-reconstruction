@@ -24,8 +24,7 @@ cadrille/dl.log
 .conda/
 
 # obsolete SFT / axis-view data moved out of the way (see archive/MANIFEST.jsonl)
-archive/*
-!archive/procedural/
+archive/
 
 # papers / proposal (not redistributed)
 priv/
