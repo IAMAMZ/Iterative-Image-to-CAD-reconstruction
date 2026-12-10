@@ -31,7 +31,6 @@ Object frame = synthetic convention (data/cameras.json): centre = bbox centre, s
 camera poses are OpenGL camera-to-world in that frame, depth is z along the view axis in those units (0 = background).
 """
 import argparse
-import itertools
 import json
 import math
 import time
@@ -42,6 +41,8 @@ import torch
 import trimesh
 from PIL import Image, ImageDraw
 from scipy import ndimage
+
+import split_ids
 
 HERE = Path(__file__).parent
 RC = HERE / "realcad"
@@ -58,15 +59,8 @@ VIEWS = (1, 2, 3, 4)
 
 # ------------------------------------------------------------------ geometry helpers
 def rot24():
-    out = []
-    for perm in itertools.permutations(range(3)):
-        for signs in itertools.product((1, -1), repeat=3):
-            R = np.zeros((3, 3))
-            for r, (c, s) in enumerate(zip(perm, signs)):
-                R[r, c] = s
-            if np.linalg.det(R) > 0:
-                out.append(R)
-    return np.stack(out)
+    from eval_realcad_recon import R24_LIST
+    return np.stack(R24_LIST)
 
 
 def rodrigues(w):
@@ -519,7 +513,7 @@ def main():
     ap.add_argument("--force", action="store_true", help="refit even if pose.json exists")
     ap.add_argument("--top", type=int, default=4, help="starts kept after the coarse stage")
     a = ap.parse_args()
-    ids = a.ids or [l.strip().split("/")[-1] for l in (RC / a.split / "ids.txt").read_text().split() if l.strip()][:a.n]
+    ids = a.ids or split_ids.read_ids(RC / a.split)[:a.n]
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     logf = open(out / "fit_log.txt", "a")

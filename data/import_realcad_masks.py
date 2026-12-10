@@ -19,6 +19,8 @@ from pathlib import Path
 
 from PIL import Image
 
+import split_ids
+
 RC = Path(__file__).parent / "realcad"
 MASK_RE = re.compile(r"^(?:[^/]+/)?images/(\d{8})/mask/([1-4])\.png$")
 
@@ -29,7 +31,7 @@ def main():
     ap.add_argument("--split", default="test", choices=["dev", "test", "test50"])
     a = ap.parse_args()
     split = RC / a.split
-    ids = [l.strip().split("/")[-1] for l in (split / "ids.txt").read_text().split() if l.strip()]
+    ids = split_ids.read_ids(split)
     z = zipfile.ZipFile(a.zip)
 
     masks, qa = {}, None

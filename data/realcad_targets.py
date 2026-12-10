@@ -49,6 +49,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import layout  # noqa: E402
 from generate_solid import depth_preview  # noqa: E402
+import split_ids  # noqa: E402
 
 DEFAULT_SPLIT = ROOT / "data" / "realcad" / "test50_gt95"
 MM_PER_M = 1000.0
@@ -247,7 +248,7 @@ def build_target(part: str, split: Path, out_root: Path, size=512, pad=0.3,
 
 
 def read_ids(split: Path):
-    return [l.strip().split("/")[-1] for l in (split / "ids.txt").read_text().split() if l.strip()]
+    return split_ids.read_ids(split)
 
 
 def main():

@@ -26,49 +26,25 @@ os.environ.setdefault("OMP_NUM_THREADS", "1")
 os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 import numpy as np  # noqa: E402
 import trimesh  # noqa: E402
-from PIL import Image, ImageDraw  # noqa: E402
+from PIL import Image  # noqa: E402
 from scipy.optimize import minimize  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "data"))
+import camfree  # noqa: E402
 import realcad_eval as rce  # noqa: E402
+from camfree import iou, place, rotvec  # noqa: E402,F401  (cr.iou / cr.place / cr.rotvec: results/ scripts)
+from camfree import log_rot as _logR  # noqa: E402
 from eval_realcad_recon import R24_LIST  # noqa: E402
 from rig import cam_K, load_rig_for  # noqa: E402
 
 COARSE, FINE, FINAL = 96, 160, 320       # render sizes (px) for start search, polish, final score
 
 
-def rotvec(w):
-    th = np.linalg.norm(w)
-    if th < 1e-12:
-        return np.eye(3)
-    k = w / th
-    K = np.array([[0, -k[2], k[1]], [k[2], 0, -k[0]], [-k[1], k[0], 0]])
-    return np.eye(3) + np.sin(th) * K + (1 - np.cos(th)) * K @ K
-
-
 def sil(V, F, c2w, K, size, src=512):
-    """exact silhouette of mesh (V world, F faces) through an OpenGL camera, at size x size px"""
-    f = size / src
-    Xc = (V - c2w[:3, 3]) @ c2w[:3, :3]
-    z = -Xc[:, 2]
-    img = Image.new("L", (size, size), 0)
-    if (z <= 1e-6).all():
-        return np.zeros((size, size), bool)
-    zs = np.where(z > 1e-6, z, np.nan)
-    u = f * (K[0][0] * Xc[:, 0] / zs + K[0][2])
-    v = f * (-K[1][1] * Xc[:, 1] / zs + K[1][2])
-    d = ImageDraw.Draw(img)
-    for tri in F:
-        if (z[tri] > 1e-6).all():
-            d.polygon([(float(u[i]), float(v[i])) for i in tri], fill=1)
-    return np.array(img, bool)
-
-
-def iou(a, b):
-    u = (a | b).sum()
-    return float((a & b).sum() / u) if u else 0.0
+    """exact silhouette of mesh (V world, F faces) through an OpenGL camera, at size x size px (PIL polygons)"""
+    return camfree.sil_pil(V, F, c2w, K, size, src)
 
 
 class Target:
@@ -85,11 +61,6 @@ class Target:
                 self.masks[cam["name"]] = np.array(Image.open(mp).convert("L")) > 127
         self.low = {n: {sz: np.array(Image.fromarray(m).resize((sz, sz), Image.NEAREST)) for sz in (COARSE, FINE, FINAL)}
                     for n, m in self.masks.items()}
-
-
-def place(V, x, c0):
-    """rotate about the part's own centre c0, then move and scale: x = (rotvec, t, log s)"""
-    return (V - c0) @ (np.exp(x[6]) * rotvec(x[:3])).T + c0 + x[3:6]
 
 
 def scores(T: Target, mesh):
@@ -173,17 +144,6 @@ def work_warm(cs):
         except Exception as e:  # noqa: BLE001
             rows.append({**c, "note": f"{type(e).__name__}: {str(e)[:120]}"})
     return rows
-
-
-def _logR(R):
-    ang = np.arccos(np.clip((np.trace(R) - 1) / 2, -1, 1))
-    if ang < 1e-9:
-        return np.zeros(3)
-    if np.pi - ang < 1e-6:                     # 180 deg: axis from the symmetric part
-        w, v = np.linalg.eigh((R + np.eye(3)) / 2)
-        return v[:, np.argmax(w)] * np.pi
-    ax = np.array([R[2, 1] - R[1, 2], R[0, 2] - R[2, 0], R[1, 0] - R[0, 1]]) / (2 * np.sin(ang))
-    return ax * ang
 
 
 def true_aln(mesh, part, step=None):

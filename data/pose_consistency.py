@@ -47,7 +47,8 @@ from scipy import ndimage
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "data"))
-from eval_realcad_recon import symmetry_group  # noqa: E402
+from eval_realcad_recon import rot_angle as _angle, symmetry_group  # noqa: E402
+import split_ids  # noqa: E402
 
 RC = ROOT / "data" / "realcad"
 GOOD = 30.0          # deg, as realcad_input_check.py
@@ -187,10 +188,6 @@ def refine(views, cams, s0, n_sub=600):
 
 
 # ------------------------------------------------------------------ labels (GT, analysis only)
-def _angle(R):
-    return float(np.degrees(np.arccos(np.clip((np.trace(R) - 1) / 2, -1, 1))))
-
-
 def classify(cams, gt_cams, sym):
     keys = [k for k in cams if k in gt_cams]
     Rp = [cams[k][0][:3, :3].T for k in keys]
@@ -341,7 +338,7 @@ def main():
     a = ap.parse_args()
     a.split = a.split or ("test50" if a.vggt == "paper" else "test50_v2")
     a.out = a.out or ROOT / "results" / ("pose_consistency" + ("" if a.split == "test50" else "_" + a.split.split("_", 1)[-1]))
-    ids = a.ids or [s.split("/")[-1] for s in (RC / a.split / "ids.txt").read_text().split()]
+    ids = a.ids or split_ids.read_ids(RC / a.split)
     rows = []
     from concurrent.futures import ProcessPoolExecutor
     with ProcessPoolExecutor(a.jobs) as ex:

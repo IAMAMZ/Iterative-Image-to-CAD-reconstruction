@@ -20,6 +20,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+import split_ids
+
 HERE = Path(__file__).parent
 RC = HERE / "realcad"
 
@@ -40,7 +42,7 @@ def main():
     ap.add_argument("--size", type=int, default=518)
     ap.add_argument("--out", default=str(HERE.parent / "out" / "realcad_recon_in.zip"))
     a = ap.parse_args()
-    ids = [l.strip().split("/")[-1] for l in (RC / a.split / "ids.txt").read_text().split() if l.strip()][:a.n]
+    ids = split_ids.read_ids(RC / a.split)[:a.n]
     crops, kept = {}, []
     with zipfile.ZipFile(a.out, "w", zipfile.ZIP_STORED) as z:
         for pid in ids:
