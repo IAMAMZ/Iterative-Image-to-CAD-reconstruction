@@ -1,9 +1,11 @@
-"""Run cadrille (img mode) on ONE mesh, CPU-only, no open3d / flash-attn / pytorch3d.
+"""Run cadrille (img mode) on ONE mesh, CPU-only, no flash-attn / pytorch3d.
 
 Reproduces dataset.CadRecodeDataset.get_img: mesh normalised to the unit cube, 4 views
 (fronts [1,1,1] [-1,-1,-1] [-1,1,-1] [1,-1,1], dist 0.9, 60deg fov, 500px -> 128px),
 tiled 2x2 with a 3px black border, fed to the model as a 1-frame "video".
-Open3D is replaced by a small numpy z-buffer rasteriser (same camera maths, simple headlight shading).
+The grid is rendered with open3d exactly as dataset.mesh_to_image (make_grid). render_view is a small
+numpy z-buffer rasteriser with the same camera maths (simple headlight shading), for previews without
+open3d or a GPU. torch / transformers / cadrille load only in main(), so importing render_view is light.
 
   python run_one.py path/to/mesh.stl --out work_dirs/one
 """
@@ -12,12 +14,8 @@ import os
 import time
 
 import numpy as np
-import torch
 import trimesh
 from PIL import Image, ImageOps
-from transformers import AutoProcessor
-
-from cadrille import Cadrille, collate
 
 FRONTS = [[1, 1, 1], [-1, -1, -1], [-1, 1, -1], [1, -1, 1]]
 YELLOW = np.array([255, 255, 136]) / 255.0
@@ -128,6 +126,10 @@ def make_grid(mesh, img_size=128):
 
 
 def main():
+    import torch
+    from transformers import AutoProcessor
+
+    from cadrille import Cadrille, collate
     ap = argparse.ArgumentParser()
     ap.add_argument('mesh')
     ap.add_argument('--checkpoint', default='checkpoints/cadrille')
