@@ -12,8 +12,7 @@ import refine
 import sandbox
 import vlm
 
-from conftest import FIXTURES  # noqa: E402
-ROOT = Path(__file__).resolve().parents[1]
+from conftest import ROOT, FIXTURES  # noqa: E402
 pytestmark = pytest.mark.skipif(
     not sys.platform.startswith("linux") or shutil.which("bwrap") is None,
     reason="sandbox needs Linux + bubblewrap")

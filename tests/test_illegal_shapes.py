@@ -9,15 +9,14 @@ import math
 import subprocess
 import sys
 import textwrap
-from pathlib import Path
 
 import pytest
 
+from conftest import ROOT
 from generate_solid import generate
 from op_checker import IllegalOperation, format_step
 from rig import load_rig
 
-ROOT = Path(__file__).resolve().parents[1]
 HEADER = "import cadquery as cq\n"
 
 

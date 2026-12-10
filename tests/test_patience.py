@@ -1,4 +1,4 @@
-"""`--patience K` (docs/ABLATION_PLAN.md F): tentative branches judged against the last
+"""`--patience K` (ablation F, results/ablation): tentative branches judged against the last
 committed state, rolled back when they never beat it; the final state is always committed."""
 import json
 from pathlib import Path
@@ -7,11 +7,9 @@ import pytest
 
 import geo_check
 import refine
-from cadrille_init import to_refine_program
 from refine import Branch
 
-from conftest import FIXTURES  # noqa: E402
-ROOT = Path(__file__).resolve().parents[1]
+from conftest import echo_init  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -77,11 +75,8 @@ def _run(f360_target, tmp_path, monkeypatch, decisions, *flags):
         reason = "kept" if keep else ("gain" if d["reason"] == "kept" else d["reason"])
         return keep, {**d, "keep": keep, "reason": reason}
     monkeypatch.setattr(refine, "geo_accept", scripted)
-    init = tmp_path / "init"
-    init.mkdir(parents=True)
+    init = echo_init(tmp_path, f360_target)
     name = f360_target.name
-    (init / f"{name}.py").write_text(to_refine_program(
-        (FIXTURES / f"{name}.py").read_text()))
     out = tmp_path / "run"
     refine.main([str(f360_target), "--init", str(init), "--backend", "echo", "--arm", "geo",
                  "--rounds", str(len(decisions)), "--out", str(out), *flags])
@@ -130,11 +125,7 @@ def test_branch_is_judged_against_the_anchor(f360_target, tmp_path, monkeypatch)
         seen.append(cur)
         return False, {**real(cur, new, *a, **k)[1], "keep": False, "reason": "gain"}
     monkeypatch.setattr(refine, "geo_accept", spy)
-    init = tmp_path / "init"
-    init.mkdir()
-    name = f360_target.name
-    (init / f"{name}.py").write_text(to_refine_program(
-        (FIXTURES / f"{name}.py").read_text()))
+    init = echo_init(tmp_path, f360_target)
     refine.main([str(f360_target), "--init", str(init), "--backend", "echo", "--arm", "geo",
                  "--rounds", "2", "--patience", "2", "--out", str(tmp_path / "run")])
     assert len(seen) == 2 and seen[0] == seen[1]                # both vs round 0's report

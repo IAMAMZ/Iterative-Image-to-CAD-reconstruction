@@ -1,7 +1,8 @@
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # import the root scripts
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))  # import the root scripts
 
 import pytest  # noqa: E402
 
@@ -17,3 +18,13 @@ def f360_target(tmp_path_factory):
     root = tmp_path_factory.mktemp("targets")
     build_target(PART, root, load_rig(), gt_dir=FIXTURES)
     return root / PART
+
+
+def echo_init(tmp_path, target):
+    """A refine.py --init folder holding the target's cadrille program (tests/fixtures)."""
+    from cadrille_init import to_refine_program
+    init = tmp_path / "init"
+    init.mkdir(parents=True)
+    (init / f"{target.name}.py").write_text(to_refine_program(
+        (FIXTURES / f"{target.name}.py").read_text()))
+    return init

@@ -3,19 +3,14 @@ import json
 from pathlib import Path
 
 import refine
-from cadrille_init import to_refine_program
 from summarize_runs import summarize
 
-from conftest import FIXTURES  # noqa: E402
-ROOT = Path(__file__).resolve().parents[1]
+from conftest import echo_init  # noqa: E402
 
 
 def test_refine_all_arms_with_echo(f360_target, tmp_path):
-    init = tmp_path / "init"
-    init.mkdir()
+    init = echo_init(tmp_path, f360_target)
     name = f360_target.name
-    (init / f"{name}.py").write_text(to_refine_program(
-        (FIXTURES / f"{name}.py").read_text()))
     out = tmp_path / "run"
     refine.main([str(f360_target), "--init", str(init), "--backend", "echo", "--arm", "all",
                  "--rounds", "2", "--budget-seconds", "600", "--out", str(out)])
@@ -88,11 +83,8 @@ def test_all_yes_stop_rule():
 
 # ---------------------------------------------------------------- ablation flags
 def _echo_run(f360_target, tmp_path, *flags, rounds=2):
-    init = tmp_path / "init"
-    init.mkdir(parents=True)
+    init = echo_init(tmp_path, f360_target)
     name = f360_target.name
-    (init / f"{name}.py").write_text(to_refine_program(
-        (FIXTURES / f"{name}.py").read_text()))
     out = tmp_path / "run"
     refine.main([str(f360_target), "--init", str(init), "--backend", "echo", "--arm", "geo",
                  "--rounds", str(rounds), "--out", str(out), *flags])

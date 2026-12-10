@@ -1,6 +1,5 @@
 """Fusion360 targets, cadrille starting programs, placement and 3D evaluation."""
 import json
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -8,13 +7,12 @@ import trimesh
 
 from cadrille_init import fit_scale, placement_code, to_refine_program
 from compare import compare
-from conftest import FIXTURES, PART
+from conftest import ROOT, FIXTURES, PART
 from eval3d import evaluate
 from generate_solid import render_mesh
 from rig import load_rig
 from view_weights import measure_bbox, view_weights
 
-ROOT = Path(__file__).resolve().parents[1]
 CADRILLE_PY = FIXTURES                                  # cadrille-rl program for PART
 CADRILLE_SCORES = FIXTURES / "cadrille_scores.json"     # its row of f360_rl_test/scores.json
 

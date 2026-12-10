@@ -3,25 +3,23 @@ builder's, the alignment undoes a known similarity, the GT scores ~perfect again
 run folders are read as ok / invalid / missing the way refine.py writes them."""
 import json
 import shutil
-import sys
-from pathlib import Path
 
 import numpy as np
 import pytest
 import trimesh
 
 import realcad_eval as re_
+from conftest import FIXTURES, ROOT
 
-ROOT = Path(__file__).resolve().parents[1]
 TGT = ROOT / "data" / "generated" / "targets"
-MESH = Path(__file__).resolve().parent / "fixtures" / "00017363.stl"   # RealCAD test50 GT mesh
+MESH = FIXTURES / "00017363.stl"   # RealCAD test50 GT mesh
 needs_targets = pytest.mark.skipif(
     not all((TGT / s / "00017363").exists() for s in ("realcad_test50", "realcad_test50_gt")),
     reason="build both target splits: data/realcad_targets.py (realcad_test50 and _gt)")
 
 
-def test_protocol_helpers_match_cadrille():
-    sys.path.insert(0, str(ROOT / "cadrille"))
+def test_protocol_helpers_match_cadrille(monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT / "cadrille"))
     try:
         import eval_realcad
     except Exception as e:  # noqa: BLE001 - its imports may be missing on a slim install
