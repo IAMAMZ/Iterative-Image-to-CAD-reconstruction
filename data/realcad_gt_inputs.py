@@ -35,7 +35,7 @@ import numpy as np
 from PIL import Image
 
 import split_ids
-from fit_realcad_pose import colour_mask
+from colour_mask import colour_mask
 
 HERE = Path(__file__).parent
 RC = HERE / "realcad"

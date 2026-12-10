@@ -43,6 +43,7 @@ from PIL import Image, ImageDraw
 from scipy import ndimage
 
 import split_ids
+from colour_mask import colour_mask
 
 HERE = Path(__file__).parent
 RC = HERE / "realcad"
@@ -112,17 +113,6 @@ def load_part(split, pid, n_pts=20000, seed=0):
             source[k] = "colour" if a.any() else "none"
         masks[k] = a
     return m, torch.tensor(pts, dtype=torch.float32), masks, source, {"centre": centre.tolist(), "scale": 1.0 / radius}
-
-
-def colour_mask(rgb):
-    """fallback fit target when SAM found nothing: saturated or dark pixels, largest blob, holes filled"""
-    hsv = np.asarray(Image.fromarray(rgb).convert("HSV")).astype(np.float32) / 255
-    m = ndimage.binary_opening((hsv[..., 1] > 0.30) | (hsv[..., 2] < 0.25), iterations=2)
-    lab, n = ndimage.label(m)
-    if n == 0:
-        return m
-    m = lab == 1 + int(np.argmax(ndimage.sum(m, lab, range(1, n + 1))))
-    return ndimage.binary_fill_holes(m)
 
 
 def down(mask, w):
