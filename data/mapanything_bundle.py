@@ -1,5 +1,5 @@
 """Pack RealCAD photos + known cameras for MapAnything (run on a GPU, e.g. Kaggle:
-data/mapanything_kaggle.ipynb), so its depth can replace a split's depth.npz.
+data/notebooks/mapanything_kaggle.ipynb), so its depth can replace a split's depth.npz.
 
     python data/mapanything_bundle.py                       # test50_gt95, all parts
     python data/mapanything_bundle.py --ids 00000797

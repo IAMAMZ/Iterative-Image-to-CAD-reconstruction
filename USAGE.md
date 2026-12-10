@@ -2,6 +2,20 @@
 
 Everything beyond the quick start in [README.md](README.md).
 
+## Layout
+
+- **root**: the pipeline (`refine.py`, `generate_solid.py`, `compare.py`, `vlm.py`, ...) and the
+  evaluation scripts (`final_eval.py`, `realcad_eval.py`, `summarize_runs.py`, `report.py`, ...).
+  They import each other by name, so they stay side by side.
+- `data/`: dataset builders and experiments (`data/README.md`); the datasets themselves are
+  downloaded into `data/deepcad/`, `data/fusion360/`, `data/realcad/` by `data/download.py`.
+  `data/notebooks/` holds the Kaggle / Colab GPU notebooks (SAM 3 masks, VGGT, MapAnything).
+- `results/`: frozen write-ups, each with the scripts that made its numbers.
+- `cadrille/`: the vendored cadrille model and our scripts that run and score it (`cadrille/UPSTREAM.md`).
+- `tests/`: `uv run pytest` (fixtures in `tests/fixtures/`, so no download is needed).
+- `examples/`: a sample part for the quick start.
+- `run_b.sh`, `run_realcad.sh`: batch runners for the ablation and the RealCAD runs.
+
 ## Scripts
 
 - `examples/flange.py` — a 3D part written as CadQuery code (just the shape, nothing else).

@@ -1,4 +1,4 @@
-"""Import the SAM 3 masks made by sam3_realcad_masks.ipynb (Kaggle / Colab) into the RealCAD layout.
+"""Import the SAM 3 masks made by notebooks/sam3_realcad_masks.ipynb (Kaggle / Colab) into the RealCAD layout.
 
   python import_realcad_masks.py path/to/realcad_masks.zip --split dev
   python import_realcad_masks.py path/to/realcad_masks.zip --split test

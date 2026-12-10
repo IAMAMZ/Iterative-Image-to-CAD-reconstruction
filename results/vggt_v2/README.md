@@ -5,7 +5,7 @@ The original VGGT run (2026-11-19) used the first SAM pass, which found nothing 
 kept), and VGGT's old depth was only re-masked. This re-run feeds VGGT all 200 photos cut out by the current masks.
 
 - inputs: `data/prep_realcad_recon_inputs.py --split test50 --out out/realcad_recon_in_v2.zip` (crops:
-  `data/realcad/test50_v2/vggt_crops.json`); `data/recon_realcad.ipynb` on Kaggle (T4, VGGT-1B, 136 s for 50 parts)
+  `data/realcad/test50_v2/vggt_crops.json`); `data/notebooks/recon_realcad.ipynb` on Kaggle (T4, VGGT-1B, 136 s for 50 parts)
 - output: `out/realcad_recon_out.zip` -> `data/convert_realcad_vggt.py --zip out/realcad_recon_out.zip --split
   test50_v2 --crops out/realcad_recon_in_v2.crops.json` -> split `data/realcad/test50_v2` (test50 left untouched)
 - camera classes vs GT-fit (`compare_cams.py` -> `compare_cams.md`): old 15 good / 15 aliased / 19 wrong / 1 single
