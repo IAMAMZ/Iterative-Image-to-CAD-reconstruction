@@ -180,3 +180,48 @@ Files:
 - `summarize_runs.py`, `figures.py` — tables and plots; `report.py` — a run's README, results.md and
   per-part pages (called by refine.py); `progress.py` — the round-by-round figures. `layout.py` — where files live in a rendered-solid folder.
 - `archive/procedural/` — the old random-part generator used to test the renderer.
+
+## Real photos (RealCAD / OpenRealCAD)
+
+`run_realcad.sh` runs the loop on 48 real parts from the photos alone. Ground truth is used
+only for scoring.
+
+**Default process** (`bash run_realcad.sh main`; `pilot` runs the 2 dev parts):
+- **Data.** The paper's VGGT depth with SAM 3 masks. The VGGT cameras are refined by
+  cross-view mask + depth consistency (`data/pose_consistency.py`,
+  `data/consistency_pose_split.py`). The split is `data/realcad/test50_pc`; its targets are
+  `data/generated/targets/realcad_test50_pc`.
+- **Round 0.** A Gemini 3.8 Flash one-shot from the photos, with no mask fit.
+- **Loop.** 6 edit rounds. An edit is kept by the camera-free boxsil judge
+  (`--camfree --judge boxsil`), which fits a free pose per view and checks depth-box
+  proportions plus the outline.
+- **Score.** `realcad_eval.py`, the paper's evaluator. Strict rule: an open mesh scores 0.
+  Add `--repair` for the lossless export repair.
+
+```sh
+python data/realcad_targets.py --split data/realcad/test50_pc   # build the targets (free)
+bash run_realcad.sh main                                        # 4 lanes, runs/*_rcbox_part*
+python realcad_eval.py --glob 'runs/*_rcbox_*' --out results/rcbox
+```
+
+**Options** (off by default):
+- `bash run_realcad.sh main --vggt v2` uses the re-run VGGT data (`test50_v2_pc`). To
+  rebuild that split, pass `--vggt v2` to `data/pose_consistency.py` and
+  `data/consistency_pose_split.py`.
+- `python realcad_eval.py --cad` scores an open mesh's aligned IoU on its CAD solid
+  (`solid.step`, OpenCASCADE booleans, `data/cad_iou.py`) instead of 0.
+
+The paper's pre-registered runs are still available. They use the mask fit, the silhouette
+gate and the VLM judge, with VGGT or GT-fit cameras:
+`bash run_realcad.sh paper-main | paper-full | paper-pilot | campremise | imgvlm`.
+
+**Results.** All rows are on the 48 eval parts with aligned IoU from the paper's evaluator,
+and all start from the paper's one-shot programs. Details are in
+`results/paperstart/README_paper_table.md`.
+
+| Method | strict [95% CI] | repair | $/part |
+|---|---|---|---|
+| Flash one-shot | 0.592 [0.532, 0.649] | 0.592 | $0.11 |
+| VLM judge | 0.580 [0.519, 0.641] | 0.595 | $0.51 |
+| Paper gate (mask fit + silhouettes) | 0.545 [0.472, 0.615] | 0.545 | $0.63 |
+| **Boxsil judge (default)** | **0.668 [0.602, 0.729]** | **0.700** | $0.47 |

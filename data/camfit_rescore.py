@@ -201,7 +201,11 @@ def true_aln(mesh, part, step=None):
     M, _ = rce.align(mesh, g)
     p = mesh.copy()
     p.apply_transform(M)
-    return float(rce.iou(g, p))
+    r = rce.iou(g, p)
+    if r is None and step is not None and Path(step).exists():   # mesh boolean failed on closed meshes: use the solids
+        import cad_iou
+        r = cad_iou.aln_cad_mesh(mesh, step, part)["aln_cad"]
+    return 0.0 if r is None else float(r)
 
 
 def candidates(run: Path):

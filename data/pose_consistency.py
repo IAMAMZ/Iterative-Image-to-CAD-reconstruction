@@ -331,12 +331,15 @@ def summarize(rows):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--split", default="test50")
+    ap.add_argument("--split", default=None, help="default test50 (the paper's VGGT run)")
+    ap.add_argument("--vggt", default="paper", choices=["paper", "v2"],
+                    help="paper = data/realcad/test50 (default); v2 = the re-run VGGT, test50_v2")
     ap.add_argument("--ids", nargs="*")
     ap.add_argument("--out", type=Path, default=None, help="default results/pose_consistency[_<split suffix>]")
     ap.add_argument("-v", "--verbose", action="store_true")
     ap.add_argument("--jobs", type=int, default=6)
     a = ap.parse_args()
+    a.split = a.split or ("test50" if a.vggt == "paper" else "test50_v2")
     a.out = a.out or ROOT / "results" / ("pose_consistency" + ("" if a.split == "test50" else "_" + a.split.split("_", 1)[-1]))
     ids = a.ids or [s.split("/")[-1] for s in (RC / a.split / "ids.txt").read_text().split()]
     rows = []

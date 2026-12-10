@@ -265,6 +265,8 @@ def main():
                          "gt.stl in the target frame (default data/realcad/<split>_gt/poses)")
     args = ap.parse_args()
     gt_poses = args.gt_poses or args.split.parent / f"{args.split.name}_gt" / "poses"
+    if not gt_poses.exists() and args.gt_poses is None:   # test50_pc, test50_v2_pc -> test50_gt (same photos)
+        gt_poses = args.split.parent / f"{args.split.name.split('_')[0]}_gt" / "poses"
     out = args.out or ROOT / "data" / "generated" / "targets" / f"realcad_{args.split.name}"
     parts = args.ids or read_ids(args.split)[:args.limit]
     done = failed = 0
