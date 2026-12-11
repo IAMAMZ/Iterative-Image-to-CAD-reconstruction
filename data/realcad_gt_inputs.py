@@ -34,7 +34,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from fit_realcad_pose import colour_mask
+import split_ids
+from colour_mask import colour_mask
 
 HERE = Path(__file__).parent
 RC = HERE / "realcad"
@@ -43,7 +44,7 @@ FLAG_IOU = 0.85
 
 
 def part_ids(split):
-    return [l.strip().split("/")[-1] for l in (RC / split / "ids.txt").read_text().split() if l.strip()]
+    return split_ids.read_ids(RC / split)
 
 
 def targets(split, pid):

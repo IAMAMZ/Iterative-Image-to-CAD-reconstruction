@@ -101,7 +101,7 @@ def mark_repeats(root: Path, rows):
     by = defaultdict(list)
     for r in rows:
         by[r["part"], r["arm"]].append(r)
-    for (part, arm), rs in by.items():
+    for (part, _arm), rs in by.items():
         rs.sort(key=lambda r: r["round"])
         init = rs[0] if rs and rs[0]["round"] == 0 else None
         src = _program(root, {"part": part, "arm": "init", "round": 0, "dir": "."}) if init else None

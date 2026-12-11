@@ -248,8 +248,6 @@ def views_text(views=None, desc=None):
                                            for p, v in zip(GRID_POS, views)))
 
 
-VIEWS_TEXT = views_text()
-
 
 def bbox_text(lo, hi, one_view=False, source=None, sizes=None):
     size = [h - l for l, h in zip(lo, hi)]
@@ -408,7 +406,7 @@ def refine_prompt(program, lo, hi, cand_size=None, *, n_images=2, residual_table
     return "\n".join(lines)
 
 
-# --------------------------------------------- edit feedback (docs/FEEDBACK_PLAN.md)
+# --------------------------------------------- edit feedback (refine.py --feedback)
 FEEDBACK_RULE = ("Use these attempts: do not repeat a rejected change. If its feature was right "
                  "but the size or position was off, try a different size or the other "
                  "direction; otherwise fix a different difference.")

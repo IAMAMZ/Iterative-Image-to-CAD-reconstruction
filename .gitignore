@@ -22,7 +22,7 @@ cadrille/results/fusion360_test_gt/
 cadrille/dl.log
 .conda/
 
-# obsolete SFT / axis-view data moved out of the way (see archive/MANIFEST.jsonl)
+# old local data (SFT outputs, axis views, unrun Fusion360 dev parts; see data/README.md)
 archive/
 
 # papers / proposal (not redistributed)
@@ -40,9 +40,6 @@ docs/
 
 # teammate runs downloaded from Hugging Face (CSC2529/iterative-image-to-cad-runs)
 data/hf_runs/
-# old-mask GT-camera targets, superseded by test50_gt_vggtdepth_v2_hullscaled
-data/realcad/test50_gt_vggtdepth_hullscaled/
 # score cache of results/synth_judge/replay.py
 results/synth_judge/scores.pkl
 results/gtpose/nonzero.py
-data/realcad/test50_pcpaper/

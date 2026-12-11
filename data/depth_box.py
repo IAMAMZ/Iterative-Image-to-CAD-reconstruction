@@ -36,6 +36,7 @@ from scipy import ndimage  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+import split_ids  # noqa: E402
 RC = ROOT / "data" / "realcad"
 TG = ROOT / "data" / "generated" / "targets"
 ERODE = 4
@@ -156,7 +157,7 @@ def part_boxes(part):
 
 
 def main():
-    ids = [l.strip().split("/")[-1] for l in (RC / "test50_v2" / "ids.txt").read_text().splitlines() if l.strip()]
+    ids = split_ids.read_ids(RC / "test50_v2")
     from concurrent.futures import ProcessPoolExecutor
     with ProcessPoolExecutor(10) as ex:
         rows = list(ex.map(part_boxes, ids))

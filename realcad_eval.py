@@ -66,8 +66,7 @@ import final_eval
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "data"))
 RC = ROOT / "data" / "realcad"
-PART_RE = re.compile(r"^\d{4}-\d{2}-\d{2}_(?P<base>.+?)(?:_part(?P<n>\d+))?$")
-TIE = 0.005                  # |dIoU| <= TIE is a tie (final_eval.py)
+PART_RE, TIE = final_eval.PART_RE, final_eval.TIE   # |dIoU| <= TIE is a tie
 N_ORC = 2000                 # OpenRealCAD: points per shape
 ORC_NORM = 0.75              # OpenRealCAD / DeepCAD NORM_FACTOR
 ORC_SEEDS = 5                # CD averaged over this many samplings (theirs: one)
@@ -132,11 +131,8 @@ def align_starts():
 
 def unit(m):
     """cadrille's normalisation: bbox centre to 0.5, longest side 1 (eval_realcad.unit)."""
-    m = m.copy()
-    m.apply_translation(-(m.bounds[0] + m.bounds[1]) / 2)
-    m.apply_scale(1.0 / m.extents.max())
-    m.apply_translation([0.5, 0.5, 0.5])
-    return m
+    import eval3d
+    return eval3d.unit_cube(m)
 
 
 def sample(mesh, n, seed):
@@ -155,11 +151,7 @@ def chamfer_sq(a, b):
 def iou(a, b):
     """Volume IoU by mesh booleans (eval3d.mesh_overlap); None if the boolean fails."""
     import eval3d
-    ov = eval3d.mesh_overlap(a, b)
-    if ov is None:
-        return None
-    inter, va, vb = ov
-    return inter / (va + vb - inter) if va + vb - inter > 0 else None
+    return eval3d._iou(eval3d.mesh_overlap(a, b))
 
 
 # ------------------------------------------------------------------ export defects (--repair)
@@ -465,8 +457,7 @@ def score_candidate(job):
                    orc_aln=orc_cd(g, p_al, orc_factor(part, split)))
         step = Path(mesh_path).with_name("solid.step")
         if cad and gt_closed and (not closed or a is None) and frame == "target" and step.exists():
-            sys.path.insert(0, str(ROOT / "data"))   # --cad: same alignment, IoU on the solids
-            import cad_iou
+            import cad_iou                           # --cad: same alignment, IoU on the solids
             r = cad_iou.aln_cad_mesh(pred, step, part)
             out.update(iou_aln=r["aln_cad"] or 0.0, cad_scored=r["status"])
         raw, cad, cd = cadrille_protocol(g, pred) if closed and gt_closed else (None, None, None)
@@ -478,14 +469,7 @@ def score_candidate(job):
 
 
 # ------------------------------------------------------------------ run discovery
-def run_configs(glob: str):
-    """{run base name: [run dirs, oldest first]} (_partN merged into their base)."""
-    out = defaultdict(list)
-    for d in sorted(ROOT.glob(glob)):
-        m = PART_RE.match(d.name)
-        if d.is_dir() and m and (d / "config.json").exists():
-            out[m["base"]].append(d)
-    return dict(out)
+run_configs = final_eval.configs   # {run base name: [run dirs, oldest first]}, _partN merged
 
 
 def _usage_cost(u, prices):
@@ -582,10 +566,7 @@ def part_meta(part: str, _cls={}):
 
 
 # ------------------------------------------------------------------ statistics
-def boot_ci(d, n=10000, seed=0):
-    rng = np.random.default_rng(seed)
-    means = rng.choice(d, (n, len(d)), replace=True).mean(1)
-    return float(np.percentile(means, 2.5)), float(np.percentile(means, 97.5))
+boot_ci, fmt = final_eval.boot_ci, final_eval.fmt
 
 
 def paired(a: dict, b: dict):
@@ -614,10 +595,6 @@ def holm(ps):
         run = max(run, min(1.0, (len(idx) - k) * p))
         out[i] = run
     return out
-
-
-def fmt(x, f="{:.3f}"):
-    return "–" if x is None or (isinstance(x, float) and np.isnan(x)) else f.format(x)
 
 
 def cadrille_published(parts):
@@ -670,9 +647,7 @@ def main():
                     missing[f"{base}/{arm}"].append(part)
                     continue
                 run = next(r for r in runs if r.name == st["run"])
-                cfg = json.loads((run / "config.json").read_text())
-                target = Path(cfg["targets"][part])
-                target = target if target.is_absolute() else ROOT / target
+                target = final_eval.target_of(run, part)
                 setting = target.parent.name
                 bbox = run / "parts" / part / "internal" / "bbox.json"
                 base_row = {"config": f"{base}/{arm}", "run": run.name, "arm": arm, "part": part,

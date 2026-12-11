@@ -1,5 +1,5 @@
 """Pack RealCAD photos + known cameras for MapAnything (run on a GPU, e.g. Kaggle:
-data/mapanything_kaggle.ipynb), so its depth can replace a split's depth.npz.
+data/notebooks/mapanything_kaggle.ipynb), so its depth can replace a split's depth.npz.
 
     python data/mapanything_bundle.py                       # test50_gt95, all parts
     python data/mapanything_bundle.py --ids 00000797
@@ -22,6 +22,8 @@ from pathlib import Path
 
 import numpy as np
 
+import split_ids
+
 ROOT = Path(__file__).resolve().parents[1]
 GL_TO_CV = np.diag([1.0, -1.0, -1.0, 1.0])     # flips the camera's y and z axes
 
@@ -42,7 +44,7 @@ def main():
     ap.add_argument("--ids", nargs="*", default=None)
     ap.add_argument("--out", type=Path, default=ROOT / "runs" / "_kaggle" / "mapanything_input.zip")
     args = ap.parse_args()
-    ids = args.ids or [l.split("/")[-1] for l in (args.split / "ids.txt").read_text().split()]
+    ids = args.ids or split_ids.read_ids(args.split)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     n = 0
     with zipfile.ZipFile(args.out, "w", zipfile.ZIP_DEFLATED) as z:

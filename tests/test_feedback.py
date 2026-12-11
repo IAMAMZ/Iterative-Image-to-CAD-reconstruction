@@ -1,21 +1,18 @@
-"""Edit feedback (docs/FEEDBACK_PLAN.md): attempt log, round history, repeat guard,
+"""Edit feedback (refine.py --feedback): attempt log, round history, repeat guard,
 edit-effect image, and that none of it leaks the hidden ground truth."""
 import json
 import re
-from pathlib import Path
 
 import numpy as np
 import pytest
 
 import refine
 import vlm
-from cadrille_init import to_refine_program
 from compare import BOTH, BROKE, FIXED, STILL_WRONG, edit_effect_image
 from geo_check import edit_delta, geo_accept
 from summarize_runs import normalize_program
 
-from conftest import FIXTURES  # noqa: E402
-ROOT = Path(__file__).resolve().parents[1]
+from conftest import echo_init  # noqa: E402
 
 
 def _rep(ious, missing=10, extra=5, depth=0.01):
@@ -101,11 +98,8 @@ def test_repeat_guard_blocks_without_building(monkeypatch, tmp_path):
 
 # ------------------------------------------------------------------ end to end (echo)
 def _run(f360_target, tmp_path, *flags, rounds=5):
-    init = tmp_path / "init"
-    init.mkdir(parents=True)
+    init = echo_init(tmp_path, f360_target)
     name = f360_target.name
-    (init / f"{name}.py").write_text(to_refine_program(
-        (FIXTURES / f"{name}.py").read_text()))
     out = tmp_path / "run"
     refine.main([str(f360_target), "--init", str(init), "--backend", "echo", "--arm", "geo",
                  "--rounds", str(rounds), "--out", str(out), *flags])
@@ -161,11 +155,8 @@ def test_gate_off_judge_arm_runs_blind_to_the_checker(f360_target, tmp_path, mon
     """E1b (`--arm premise --gate off`): the VLM loops on its own. It used to crash (no judge
     verdict to read) and, once past that, would have been told the geometric check's verdict
     and score. Every built edit is kept, no judge is asked, and the checker stays silent."""
-    init = tmp_path / "init"
-    init.mkdir(parents=True)
+    init = echo_init(tmp_path, f360_target)
     name = f360_target.name
-    (init / f"{name}.py").write_text(to_refine_program(
-        (FIXTURES / f"{name}.py").read_text()))
     out = tmp_path / "run"
     monkeypatch.setattr(vlm, "ECHO_NO_CHANGE_P", 0.0)   # the test needs built edits
     refine.main([str(f360_target), "--init", str(init), "--backend", "echo", "--arm", "premise",

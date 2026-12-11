@@ -179,7 +179,8 @@ def main():
     good = [np.mean([v["elevation_deg"] for v in r["views"].values()]) for r in recs.values() if r["quality"]["flag"] == "ok"]
     prior = float(np.median(good)) if good else 44.0
     for pid, r in recs.items():
-        if r["quality"]["up_from"] == "elevation prior" or r["quality"]["n_views"] < 2 or                 np.mean([v["elevation_deg"] for v in r["views"].values()]) < 15:
+        if r["quality"]["up_from"] == "elevation prior" or r["quality"]["n_views"] < 2 or \
+                np.mean([v["elevation_deg"] for v in r["views"].values()]) < 15:
             recs[pid], _ = convert_part(pid, np.load(io.BytesIO(z.read(names[pid]))), crops[pid], a.split, prior)
     for pid, r in recs.items():
         el = [v["elevation_deg"] for v in r["views"].values()]

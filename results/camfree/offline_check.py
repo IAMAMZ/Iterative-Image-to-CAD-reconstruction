@@ -1,4 +1,7 @@
-"""Offline check of the --camfree judge as built (camfree.py: Z-up poses above the table, MIN_GAIN, the current
+"""NO LONGER RUNS: written against an uncommitted camfree.py that had MIN_GAIN; kept as the record of how the
+results next to it were made.
+
+Offline check of the --camfree judge as built (camfree.py: Z-up poses above the table, MIN_GAIN, the current
 program re-fitted from the new one's poses) on the same per-round decisions as
 results/camfit_rescore/decisions.md (no Gemini; truth = aln from results/camfit_rescore)."""
 import csv

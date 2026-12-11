@@ -1,4 +1,4 @@
-"""Turn MapAnything output (data/mapanything_kaggle.ipynb) into a RealCAD split whose depth.npz is
+"""Turn MapAnything output (data/notebooks/mapanything_kaggle.ipynb) into a RealCAD split whose depth.npz is
 MapAnything's, with everything else (photos, masks, cameras, GT mesh) copied from the source split.
 
     python data/mapanything_import.py runs/_kaggle/mapanything_out.zip --variant full

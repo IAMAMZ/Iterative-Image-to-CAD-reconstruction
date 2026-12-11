@@ -40,7 +40,7 @@ Everything below is estimated from the 4 photos of a part; no CAD and no ground 
 The capture rig is a fixed phone camera; the part is turned on the table (about 90 deg) between the 4 photos.
 
 Masks (`realcad/test*/images/<id>/mask/{1..4}.png`, QA in `realcad/test*/mask_qa.csv`): SAM 3 with a text prompt
-on Kaggle (`sam3_realcad_masks.ipynb`), imported by `import_realcad_masks.py`.
+on Kaggle (`notebooks/sam3_realcad_masks.ipynb`), imported by `import_realcad_masks.py`.
 - `test50`: current notebook (input `out/realcad_test50_rgb.zip`). Through-holes stay background (only SAM pinholes
   < 0.005 % of the photo are filled; 6 parts have see-through holes) and no photo is empty (low-score retry).
   Against the first GT-fit silhouettes, mean view IoU 0.918 (the first notebook version, holes filled: 0.897).
@@ -49,7 +49,7 @@ on Kaggle (`sam3_realcad_masks.ipynb`), imported by `import_realcad_masks.py`.
 No dev masks yet.
 
 Cameras + depth (`realcad/test50` only so far): `prep_realcad_recon_inputs.py` (part cut out by its mask, one shared
-square crop per part) -> `recon_realcad.ipynb` on Kaggle (VGGT-1B; `recon_realcad_da3.ipynb` = Depth Anything 3,
+square crop per part) -> `notebooks/recon_realcad.ipynb` on Kaggle (VGGT-1B; `notebooks/recon_realcad_da3.ipynb` = Depth Anything 3,
 compared but not used) -> `convert_realcad_vggt.py --split test50 --crops realcad/test50/vggt_crops.json` writes
 `poses/<id>.json` (per view: OpenGL camera-to-world + K in 1024x768 photo pixels; `quality`) and
 `images/<id>/depth.npz`, `depth_conf.npz` (z-depth per view, full photo size, object units, 0 = no depth; views
@@ -105,7 +105,7 @@ commands: `results/realcad_gtposes/README.md`.
 
 | split | parts | depth (median ratio to the GT depth per view, range) |
 |---|---|---|
-| `realcad/test50_gt_mapanything_masked` | 50 | MapAnything given the cameras (`mapanything_bundle.py` -> `mapanything_kaggle.ipynb` on a GPU -> `mapanything_import.py --variant masked`), raw: 3.4x (0.98-70x) |
+| `realcad/test50_gt_mapanything_masked` | 50 | MapAnything given the cameras (`mapanything_bundle.py` -> `notebooks/mapanything_kaggle.ipynb` on a GPU -> `mapanything_import.py --variant masked`), raw: 3.4x (0.98-70x) |
 | `realcad/test50_gt_mapanything_hullscaled` | 50 | the same x one factor per part from the masks' visual hull under the cameras (`hull_scale_depth.py`; factors in `hull_scale.json`): 1.01x (0.73-1.19x) |
 | `realcad/test50_gt_vggtdepth` | 50 | VGGT's own depth from `test50`, raw (`vggt_depth_split.py`): 0.99x (0.25-1.57x) |
 | `realcad/test50_gt95_*` | 32 | the same three, for the `test50_gt95` parts (the paired runs in `results/realcad_gtposes` used these) |

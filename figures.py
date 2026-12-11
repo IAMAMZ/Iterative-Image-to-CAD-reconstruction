@@ -9,7 +9,6 @@
 Per-part image comparisons are parts/<part>/compare.png (report.py).
 """
 import argparse
-import json
 from collections import defaultdict
 from pathlib import Path
 

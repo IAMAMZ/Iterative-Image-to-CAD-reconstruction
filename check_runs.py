@@ -59,6 +59,9 @@ FLAGS = [  # (config key, default, how to write it)
     ("patience", 0, lambda v: ["--patience", str(v)]),
     ("sandbox", False, lambda v: ["--sandbox"]),
     ("seed", 0, lambda v: ["--seed", str(v)]),
+    ("camfree", False, lambda v: ["--camfree"]),
+    ("judge", "sil", lambda v: ["--judge", v]),
+    ("box_tie", 0.01, lambda v: ["--box-tie", str(v)]),
 ]
 
 

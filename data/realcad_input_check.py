@@ -35,17 +35,14 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import mask_fit  # noqa: E402
 from rig import load_rig_for  # noqa: E402
-from eval_realcad_recon import symmetry_group  # noqa: E402
+from eval_realcad_recon import rot_angle as _angle, symmetry_group  # noqa: E402
+import split_ids  # noqa: E402
 
 SEP_MIN = 25.0      # deg: GT-free certificate v2 needs every two VGGT cameras this far apart
 GOOD = 30.0         # deg: camera classes (the errors split at 28 vs 58 deg, see the README)
 
 RC = ROOT / "data" / "realcad"
 TGT = ROOT / "data" / "generated" / "targets"
-
-
-def _angle(R) -> float:
-    return float(np.degrees(np.arccos(np.clip((np.trace(R) - 1) / 2, -1, 1))))
 
 
 def camera_pairs(part: str, split: str) -> dict:
@@ -105,7 +102,7 @@ def main():
     ap.add_argument("--split", default="test50")
     ap.add_argument("--out", type=Path, default=ROOT / "results" / "realcad")
     args = ap.parse_args()
-    parts = [l.strip().split("/")[-1] for l in (RC / args.split / "ids.txt").read_text().split() if l.strip()]
+    parts = split_ids.read_ids(RC / args.split)
     with np.errstate(all="ignore"):
         rows = [check(p, args.split) for p in parts]
     args.out.mkdir(parents=True, exist_ok=True)

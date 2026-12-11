@@ -222,7 +222,6 @@ def settings(backend: str) -> dict:
     """Constants that change results but are not command-line flags, written into every
     run's config.json so a run folder says which values it used (audit N6)."""
     import inspect
-    import compare as compare_mod
     import geo_check
     import view_weights as vw
     gate = inspect.signature(geo_check.geo_accept).parameters   # not refine.geo_accept (tests stub it)
@@ -452,7 +451,7 @@ def _judge_reason(judge_d):
 
 
 class Branch:
-    """`--patience K` (docs/ABLATION_PLAN.md F): depth-limited backtracking on one path.
+    """`--patience K` (ablation F, results/ablation): depth-limited backtracking on one path.
     `anchor` is the last committed state, `head` the state the agent edits. Every built edit
     is judged against the anchor, never its parent, so a run of bad steps cannot drift:
       commit      the check passes vs the anchor       anchor = head = new, steps = 0
@@ -529,7 +528,7 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
     # what the keep decision uses (--gate-signal); the agent's evidence still follows `sig`
     gsig = sig if opts.gate_signal == "same" else opts.gate_signal
     gate = opts.gate == "on"
-    # edit feedback (docs/FEEDBACK_PLAN.md): what each arm may be told about its own edits
+    # edit feedback (--feedback): what each arm may be told about its own edits
     fb = opts.feedback
     fb_geo = spec["residuals"]                     # arms that see the geometric evidence
     fb_log = spec["accept"] != "always" or not gate  # gsolver keeps everything: history only
@@ -729,7 +728,7 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
                 geo_d = {**geo_d, "box_before": bb, "box_after": bn, "sil_face_before": sb, "sil_face_after": sn,
                          "decided_by": "boxsil", "gain": gain,
                          "reason": None if geo_keep else "depth-box proportions + outline did not improve"}
-            if CAMFREE and JUDGE == "depthbox":   # proportions from depth; near-ties go to the relief score
+            if JUDGE == "depthbox":   # (implies --camfree) proportions from depth; near-ties go to the relief score
                 bb, bn = base["camfree"]["box"], new["camfree"]["box"]
                 gd = {"box_before": bb, "box_after": bn}
                 if bb is not None and bn is not None and abs(bn - bb) > BOX_TIE:
@@ -747,7 +746,6 @@ def refine_part(agent, arm, target_dir, part_out, opts, lo, hi, center, target_i
             a, b = base["e3d"].get("iou3d"), new["e3d"].get("iou3d")
             judge_d = None
             mode = spec["accept"]
-            gate = opts.gate == "on"
             need_judge = opts.shadow_judge or (gate and (
                 mode == "judge" or (mode == "hybrid" and (geo_keep or geo_d["inconclusive"]))))
             if need_judge:
@@ -1089,7 +1087,7 @@ def main(argv=None):
     ap.add_argument("--box-tie", type=float, default=0.01,
                     help="--judge depthbox: box-IoU changes within this go to the relief score")
     ap.add_argument("--feedback", default="image", choices=["none", "text", "image"],
-                    help="edit feedback (docs/FEEDBACK_PLAN.md): text = attempt log of edits "
+                    help="edit feedback: text = attempt log of edits "
                          "not kept since the last kept one, round history and repeat guard; "
                          "image = text + an edit-effect image of the latest attempt")
     ap.add_argument("--gate", default="on", choices=["on", "off"],
@@ -1198,7 +1196,8 @@ def main(argv=None):
                               json.loads(layout.info(target).read_text()).get("view_desc"))
                 agent.bbox_source = "hull" if bbox_src == "hull" else None
                 if args.bbox_from == "depthview":     # camera-free depth sizes for the round-0 prompt
-                    sys.path.insert(0, str(ROOT / "data"))
+                    if str(ROOT / "data") not in sys.path:
+                        sys.path.insert(0, str(ROOT / "data"))
                     import depth_box
                     pr, nv = depth_box.target_sizes(target)
                     if pr is not None:

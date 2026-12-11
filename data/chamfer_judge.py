@@ -33,20 +33,7 @@ TG = ROOT / "data" / "generated" / "targets" / "realcad_test50_v2_pc"
 N_DATA, N_MODEL, ITERS, TRIM = 1500, 12000, 15, 0.9
 
 
-def rot24():
-    import itertools
-    out = []
-    for perm in itertools.permutations(range(3)):
-        for signs in itertools.product([1, -1], repeat=3):
-            R = np.zeros((3, 3))
-            for i, (p, s) in enumerate(zip(perm, signs)):
-                R[i, p] = s
-            if np.linalg.det(R) > 0:
-                out.append(R)
-    return out
-
-
-R24 = rot24()
+from eval_realcad_recon import R24_LIST as R24  # noqa: E402  (the 24 axis-aligned rotations)
 
 
 def view_clouds(tdir, erode=3):

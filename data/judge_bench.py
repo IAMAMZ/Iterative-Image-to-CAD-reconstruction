@@ -24,7 +24,6 @@ into a design half and a test half (alternating in sorted order); combinations a
 """
 import csv
 import glob
-import json
 import os
 import sys
 import time

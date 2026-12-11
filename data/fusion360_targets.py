@@ -14,7 +14,6 @@ the unit cube, so  x_target = (x_gt - 0.5) * 200  puts target and cadrille progr
 frame. All lengths the agent sees are in these "units", not mm.
 """
 import argparse
-import json
 import sys
 from pathlib import Path
 

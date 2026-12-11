@@ -31,7 +31,6 @@ Object frame = synthetic convention (data/cameras.json): centre = bbox centre, s
 camera poses are OpenGL camera-to-world in that frame, depth is z along the view axis in those units (0 = background).
 """
 import argparse
-import itertools
 import json
 import math
 import time
@@ -42,6 +41,9 @@ import torch
 import trimesh
 from PIL import Image, ImageDraw
 from scipy import ndimage
+
+import split_ids
+from colour_mask import colour_mask
 
 HERE = Path(__file__).parent
 RC = HERE / "realcad"
@@ -54,20 +56,12 @@ LDV_SIG = 0.05                                        # per-view camera distance
 LAM = 0.002           # prior weight per squared z-score / 2, in units of (1 - IoU): a tie-breaker, not a constraint
 POLISH_W, POLISH_EVALS = 256, 600
 VIEWS = (1, 2, 3, 4)
-torch.set_num_threads(max(1, torch.get_num_threads()))
 
 
 # ------------------------------------------------------------------ geometry helpers
 def rot24():
-    out = []
-    for perm in itertools.permutations(range(3)):
-        for signs in itertools.product((1, -1), repeat=3):
-            R = np.zeros((3, 3))
-            for r, (c, s) in enumerate(zip(perm, signs)):
-                R[r, c] = s
-            if np.linalg.det(R) > 0:
-                out.append(R)
-    return np.stack(out)
+    from eval_realcad_recon import R24_LIST
+    return np.stack(R24_LIST)
 
 
 def rodrigues(w):
@@ -119,17 +113,6 @@ def load_part(split, pid, n_pts=20000, seed=0):
             source[k] = "colour" if a.any() else "none"
         masks[k] = a
     return m, torch.tensor(pts, dtype=torch.float32), masks, source, {"centre": centre.tolist(), "scale": 1.0 / radius}
-
-
-def colour_mask(rgb):
-    """fallback fit target when SAM found nothing: saturated or dark pixels, largest blob, holes filled"""
-    hsv = np.asarray(Image.fromarray(rgb).convert("HSV")).astype(np.float32) / 255
-    m = ndimage.binary_opening((hsv[..., 1] > 0.30) | (hsv[..., 2] < 0.25), iterations=2)
-    lab, n = ndimage.label(m)
-    if n == 0:
-        return m
-    m = lab == 1 + int(np.argmax(ndimage.sum(m, lab, range(1, n + 1))))
-    return ndimage.binary_fill_holes(m)
 
 
 def down(mask, w):
@@ -193,7 +176,7 @@ class Fit:
     def soft_sil(self, pts, w, blur):
         h = w * H0 // W0
         u, v = self.project(pts, w)
-        B, V, N = u.shape
+        B, V, _ = u.shape
         u, v = u - 0.5, v - 0.5
         x0, y0 = torch.floor(u), torch.floor(v)
         img = torch.zeros(B * V * h * w)
@@ -520,7 +503,7 @@ def main():
     ap.add_argument("--force", action="store_true", help="refit even if pose.json exists")
     ap.add_argument("--top", type=int, default=4, help="starts kept after the coarse stage")
     a = ap.parse_args()
-    ids = a.ids or [l.strip().split("/")[-1] for l in (RC / a.split / "ids.txt").read_text().split() if l.strip()][:a.n]
+    ids = a.ids or split_ids.read_ids(RC / a.split)[:a.n]
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     logf = open(out / "fit_log.txt", "a")

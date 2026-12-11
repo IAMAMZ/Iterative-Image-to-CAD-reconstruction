@@ -2,6 +2,20 @@
 
 Everything beyond the quick start in [README.md](README.md).
 
+## Layout
+
+- **root**: the pipeline (`refine.py`, `generate_solid.py`, `compare.py`, `vlm.py`, ...) and the
+  evaluation scripts (`final_eval.py`, `realcad_eval.py`, `summarize_runs.py`, `report.py`, ...).
+  They import each other by name, so they stay side by side.
+- `data/`: dataset builders and experiments (`data/README.md`); the datasets themselves are
+  downloaded into `data/deepcad/`, `data/fusion360/`, `data/realcad/` by `data/download.py`.
+  `data/notebooks/` holds the Kaggle / Colab GPU notebooks (SAM 3 masks, VGGT, MapAnything).
+- `results/`: frozen write-ups, each with the scripts that made its numbers.
+- `cadrille/`: the vendored cadrille model and our scripts that run and score it (`cadrille/UPSTREAM.md`).
+- `tests/`: `uv run pytest` (fixtures in `tests/fixtures/`, so no download is needed).
+- `examples/`: a sample part for the quick start.
+- `run_b.sh`, `run_realcad.sh`: batch runners for the ablation and the RealCAD runs.
+
 ## Scripts
 
 - `examples/flange.py` — a 3D part written as CadQuery code (just the shape, nothing else).
@@ -43,6 +57,16 @@ uv run pytest tests -v -s
 - `tests/test_refine_echo.py` — the whole refinement loop, every arm, with a fake agent (no model).
 - `tests/test_compare.py` — checks the scores and colours of the checker are right.
 - `tests/test_compare_image.py` — checks the picture checker finds the right angle and scores wrong parts lower.
+- `tests/test_feedback.py` — edit feedback (attempt log, history, repeat guard, effect image) never leaks the ground truth.
+- `tests/test_patience.py` — `--patience K`: tentative branches are judged against the last committed state and rolled back.
+- `tests/test_mask_fit.py` — `--mask-fit` finds a known scale and move, and the block it writes builds.
+- `tests/test_init_retry.py` — a starting program that fails to build is retried once.
+- `tests/test_eval3d_robust.py` — 3D scores on awkward but valid solids (analytic expected values).
+- `tests/test_repeats.py` — the repeat-rate metric.
+- `tests/test_realcad_eval.py` — RealCAD protocols, frame maps, alignment, and reading run folders.
+- `tests/test_judge_vs_gate.py` — judge and gate decisions against the true label.
+- `tests/test_vertex_ai.py` — the Vertex AI backend with Gemini stubbed out.
+- `tests/test_budget_guard.py`, `tests/test_check_runs.py` — the run watchdog and its rerun commands.
 
 ## Make your own part
 
@@ -78,7 +102,7 @@ picture, so only the shape counts.
 
 Data: 345 Fusion360 test parts. Their ground-truth meshes and cadrille's predicted CadQuery
 programs come from `uv run python data/download.py --only fusion360 --only cadrille`
-(`cadrille/results/fusion360_test_gt/`, `cadrille/work_dirs/f360_rl_test/`; the SFT outputs are archived).
+(`cadrille/results/fusion360_test_gt/`, `cadrille/work_dirs/f360_rl_test/`).
 Stage 1 uses a stratified subset of 60 parts (cadrille-IoU bin x mesh complexity).
 
 The agent runs on Gemini through Vertex AI by default: `cp .env.example .env`, set
@@ -100,8 +124,7 @@ part; `parts/<part>/progress.png` shows each arm's program after every round (gr
 red = rejected) next to the target, and `compare.png` the final programs in four views; `parts/<part>/scores.md` lists every round
 (what the model changed, kept or not, 3D IoU before → after). Round folders are named by
 outcome (`round_02_kept`, `round_03_rejected`, ...) and `<arm>/final` links to the one the arm
-ended with. `uv run python report.py runs/<run>` rebuilds the pages. Old runs (before this
-layout) are in `archive/runs_until_2026-11-18/`.
+ended with. `uv run python report.py runs/<run>` rebuilds the pages.
 
 **Tuning set.** Pilots and prompt changes run on 9 other test parts (same strata, none of the
 60 evaluation parts), so the evaluation parts stay unseen until the final run:
@@ -151,15 +174,14 @@ scratch), `--shadow-judge` (judge every edit in every arm for agreement statisti
 `--views worst` (one view, picked from the round-0 program), `--gate off` (keep every built
 edit; the check is still logged), `--patience K` (geo/oracle: an edit that fails the check
 stays as a tentative branch for up to K more rounds, is committed only if the branch beats
-the last committed program, else rolled back; the final program is always committed). See
-`docs/ABLATION_PLAN.md`.
+the last committed program, else rolled back; the final program is always committed). Results:
+`results/ablation/README.md`.
 
 **Edit feedback** (`--feedback none|text|image`, default `image`, chosen in the feedback
 pilot on the tuning parts; `none` is the pre-feedback method):
 the next prompt lists the edits not kept since the last kept one (CHANGE line, diff, why it
 was rejected, per-view deltas), a one-line round history, and blocks exact repeats before
-building them; `image` adds an edit-effect grid (green = fixed, red = broken pixels). See
-`docs/FEEDBACK_PLAN.md`.
+building them; `image` adds an edit-effect grid (green = fixed, red = broken pixels).
 
 Files:
 - `refine.py` — the loop, arms and logging (every edit logs the geometric check's decision, the

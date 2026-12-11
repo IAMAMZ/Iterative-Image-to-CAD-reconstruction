@@ -1,13 +1,9 @@
 """A starting program that fails to build is retried once before its part is skipped."""
 import argparse
 import json
-import sys
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-import layout  # noqa: E402
-import refine  # noqa: E402
+import layout
+import refine
 
 
 def _run(tmp_path, monkeypatch, outcomes):

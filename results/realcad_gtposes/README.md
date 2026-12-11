@@ -92,5 +92,5 @@ python realcad_eval.py --glob 'runs/*_pair_*' --parts results/realcad_gtposes/pa
   `--parts data/realcad/test50_eval.txt`.
 
 Making the depth again (only needed for new parts): `data/mapanything_bundle.py --split data/realcad/test50_gt
---ids ...`, run `data/mapanything_kaggle.ipynb` on a GPU, `data/mapanything_import.py <zip> --variant masked
+--ids ...`, run `data/notebooks/mapanything_kaggle.ipynb` on a GPU, `data/mapanything_import.py <zip> --variant masked
 --split data/realcad/test50_gt --out <split>`, build its targets, then `data/hull_scale_depth.py`.
